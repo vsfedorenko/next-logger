@@ -1,6 +1,6 @@
 {
   "name": "@vsfedorenko/next-logger",
-  "version": "0.9.3",
+  "version": "1.0.0",
   "description": "Universal logging kit for Next.js \u2014 wraps console.* (Next's own logs included) and routes output through one sink: consola by default, Sentry/JSON/Winston and more as reporters.",
   "license": "MIT",
   "author": "Vadim Fedorenko <vsfedorenko@yandex.ru>",
@@ -99,6 +99,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "vitest --config vitest.e2e.config.ts run",
+    "prepack": "node -e \"for (const f of ['README.md', 'LICENSE']) require('node:fs').copyFileSync('../../' + f, f)\"",
+    "postpack": "node -e \"for (const f of ['README.md', 'LICENSE']) require('node:fs').rmSync(f, { force: true })\"",
     "prepublishOnly": "bun run build && bun run test",
     "test:coverage": "vitest run --coverage"
   },

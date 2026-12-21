@@ -37,3 +37,7 @@ bun-debug.log*
 # Tooling artifacts
 .omo/
 .codegraph/
+
+# Copied into the package by its prepack script (the sources live at the repo root).
+packages/next-logger/README.md
+packages/next-logger/LICENSE
