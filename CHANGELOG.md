@@ -10,6 +10,11 @@ All notable changes to this project are generated automatically from
 
 
 - Rewrite the logging pipeline (1.0) (#103) ([`22c3d63`](https://github.com/vsfedorenko/next-logger/commit/22c3d63f91f6d45f96a785ccb52f99c43c04e7e0))
+
+### Documentation
+
+
+- Update CHANGELOG.md ([`4476843`](https://github.com/vsfedorenko/next-logger/commit/447684322fe364e397b804ef651119a1890fa06c))
 ## [0.9.3](https://github.com/vsfedorenko/next-logger/releases/tag/v0.9.3) — 2026-08-26
 
 ### Changed
