@@ -9,6 +9,12 @@ All notable changes to this project are generated automatically from
 ### Changed
 
 
+- Rewrite the logging pipeline (1.0) (#103) ([`22c3d63`](https://github.com/vsfedorenko/next-logger/commit/22c3d63f91f6d45f96a785ccb52f99c43c04e7e0))
+## [0.9.3](https://github.com/vsfedorenko/next-logger/releases/tag/v0.9.3) — 2026-08-26
+
+### Changed
+
+
 - Layered src architecture (core/config/features/viewer) ([`19d2f44`](https://github.com/vsfedorenko/next-logger/commit/19d2f441b481e4881225f496389dace89bd389c7))
 
 ### Documentation
@@ -19,6 +25,8 @@ All notable changes to this project are generated automatically from
 - Update CHANGELOG.md ([`af8dc13`](https://github.com/vsfedorenko/next-logger/commit/af8dc1372fb10bee41905fdd2bc226d531b7881f))
 
 - Update CHANGELOG.md ([`8c4ae90`](https://github.com/vsfedorenko/next-logger/commit/8c4ae908fd8c06c18f6ada3555bfc305a23ae706))
+
+- Update CHANGELOG.md ([`596a78b`](https://github.com/vsfedorenko/next-logger/commit/596a78be54ae39b90ba8707169d4c8fe0e9657e5))
 
 ### Fixed
 
