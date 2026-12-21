@@ -416,3 +416,22 @@ describe("createRedactionReporter — 1.0 fixes", () => {
     expect(run([{ when: date }]).args[0]).toEqual({ when: date });
   });
 });
+
+describe("DEFAULT_PATTERNS — linear time on hostile input", () => {
+  it.each([
+    ["a long run of e-mail local-part characters", "%".repeat(50_000)],
+    ["many @ signs", "a@a".repeat(20_000)],
+    ["a long dotted domain", `a@${"a.".repeat(20_000)}`],
+    ["a long digit run", "1 ".repeat(20_000)],
+    ["a long hex run", "f".repeat(50_000) + "g"],
+  ])("%s", (_label, input) => {
+    const started = performance.now();
+    for (const re of DEFAULT_PATTERNS) input.replace(new RegExp(re.source, re.flags), "x");
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+
+  it("still matches ordinary addresses", () => {
+    const re = new RegExp(DEFAULT_PATTERNS[0]!.source, DEFAULT_PATTERNS[0]!.flags);
+    expect("mail first.last+tag@sub.example.co.uk now".replace(re, "[R]")).toBe("mail [R] now");
+  });
+});

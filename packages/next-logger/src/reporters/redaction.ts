@@ -35,9 +35,16 @@ export interface RedactionOptions {
   keys?: string[];
 }
 
-/** Default patterns: e-mails, card-like numbers, JWTs, long hex tokens. */
+/**
+ * Default patterns: e-mails, card-like numbers, JWTs, long hex tokens.
+ *
+ * They run on every log line, so each is written to stay linear on hostile
+ * input: the e-mail pattern only starts at the beginning of a run of
+ * local-part characters and bounds each part to its RFC length (the 0.9
+ * pattern took quadratic time on a long run of such characters).
+ */
 export const DEFAULT_PATTERNS: readonly RegExp[] = [
-  /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
+  /(?<![a-zA-Z0-9._%+-])[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9-]{1,63}(?:\.[a-zA-Z0-9-]{1,63})*\.[a-zA-Z]{2,63}\b/g,
   /\b(?:\d[ -]*?){13,19}\b/g,
   /\beyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\b/g,
   /\b[a-fA-F0-9]{32,}\b/g,
