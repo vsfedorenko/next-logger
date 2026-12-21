@@ -1,75 +1,51 @@
 /**
- * Dev-only in-memory log viewer: a ring-buffer store plus a ready-made
- * route handler serving `/__logs`.
- *
- * ## Safety
- *
- * Dev-only by design:
- * - `NODE_ENV === "production"` routes get a 404-style refusal without
- *   touching the store (the handler is guarded; the buffer never fills in
- *   prod when the reporter is only added in dev).
- * - No secrets cross the build→runtime boundary: everything is runtime
- *   state, nothing is read from config.
- *
- * ## Usage
+ * The dev log viewer: a `/__logs` page showing the most recent log entries.
  *
  * ```ts
  * // instrumentation.ts
- * import { init, getLogger } from "@vsfedorenko/next-logger";
- * import { createLogViewerReporter, logViewerHandler } from "@vsfedorenko/next-logger/log-viewer";
- *
- * export async function register() {
- *   if (process.env.NEXT_RUNTIME === "nodejs") {
- *     if (process.env.NODE_ENV !== "production") {
- *       const { init } = await import("@vsfedorenko/next-logger");
- *       const logger = init();
- *       logger.addReporter(createLogViewerReporter());
- *     }
- *   }
- * }
- *
- * // app/__logs/route.ts
- * import { logViewerHandler } from "@vsfedorenko/next-logger/log-viewer";
- * export const GET = logViewerHandler;
+ * import { createLogViewerReporter } from "@vsfedorenko/next-logger/log-viewer";
+ * (init() as ConsolaInstance).addReporter(createLogViewerReporter());
  * ```
+ * ```ts
+ * // app/__logs/route.ts
+ * export { logViewerHandler as GET } from "@vsfedorenko/next-logger/log-viewer";
+ * ```
+ *
+ * Query parameters: `format=json` returns the entries as JSON; `level=warn`
+ * (a name or number) keeps that level and more severe; `tag=next.js` keeps
+ * one tag. The handler answers 404 when `NODE_ENV` is `production`.
  */
 
+import { clampLevel, parseLevel } from "./core/levels.js";
 import { renderLogViewerHtml } from "./viewer/html.js";
-import { getLogViewerEntries, getStore } from "./viewer/store.js";
+import { getLogViewerEntries, getStore, type LogViewerEntry } from "./viewer/store.js";
 
 export { createLogViewerReporter } from "./viewer/reporter.js";
-export {
-  getLogViewerEntries,
-  resetLogViewer,
-} from "./viewer/store.js";
-export type {
-  LogViewerEntry,
-  LogViewerOptions,
-} from "./viewer/store.js";
+export { getLogViewerEntries, resetLogViewer } from "./viewer/store.js";
+export type { LogViewerEntry, LogViewerOptions } from "./viewer/store.js";
 
-/**
- * The ready-made route handler for `app/__logs/route.ts`.
- *
- * Serves:
- * - `GET /__logs` — a dependency-free HTML page with the entries table
- *  (auto-refresh via `<meta http-equiv="refresh">`).
- * - `GET /__logs?format=json` — the raw entries as JSON (tooling,
- *  custom UIs).
- *
- * In production (`NODE_ENV === "production"`) responds 404 regardless of
- * what the store holds — the viewer is a development aid, not a surface.
- */
+/** Route handler for the viewer page — export it as `GET` from a route file. */
 export const logViewerHandler = async (request: Request): Promise<Response> => {
   if (process.env.NODE_ENV === "production") {
     return new Response("Not Found", { status: 404 });
   }
-
   const url = new URL(request.url);
-  const entries = getLogViewerEntries();
+  const entries = filterEntries(getLogViewerEntries(), url.searchParams);
   if (url.searchParams.get("format") === "json") {
     return Response.json({ count: entries.length, entries });
   }
   return new Response(renderLogViewerHtml(entries, getStore().capacity), {
-    headers: { "Content-Type": "text/html; charset=utf-8" },
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   });
 };
+
+function filterEntries(
+  entries: readonly LogViewerEntry[],
+  params: URLSearchParams,
+): readonly LogViewerEntry[] {
+  const level = parseLevel(params.get("level") ?? undefined);
+  const tag = params.get("tag");
+  if (level === undefined && !tag) return entries;
+  const max = level === undefined ? Infinity : clampLevel(level);
+  return entries.filter((e) => e.level <= max && (!tag || e.tag === tag));
+}

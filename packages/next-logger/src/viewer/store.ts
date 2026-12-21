@@ -1,73 +1,62 @@
 /**
- * Ring-buffer store for the dev log viewer.
- *
- * ## Why globalThis
- *
- * Next.js/Turbopack bundles the instrumentation module and route modules
- * into SEPARATE module instances — a module-level store would be empty in
- * the route. The buffer lives on `globalThis` under a registered symbol,
- * the same instance in every bundle. The ring is bounded — memory is capped
- * regardless of traffic.
+ * The dev log viewer's ring buffer. It lives on `globalThis`, so the reporter
+ * (attached from instrumentation) and the route handler (a separate bundle)
+ * see the same entries.
  */
 
-/** A captured log entry as served by the viewer. */
+import { globalSingleton } from "../core/global.js";
+
+/** One captured entry. */
 export interface LogViewerEntry {
-  /** Milliseconds since epoch. */
+  /** Epoch milliseconds. */
   time: number;
-  /** consola numeric level (0=error … 5=trace). */
+  /** Consola level, clamped to 0–5. */
   level: number;
-  /** Level name for display. */
+  /** `ERROR`, `WARN`, `LOG`, `INFO`, `DEBUG` or `TRACE`. */
   levelName: string;
-  /** Logger tag (e.g. `console`, `next.js`, user tag). */
   tag: string;
-  /** Joined string args / message. */
   message: string;
-  /** Structured extra args (objects, errors) keyed by arg index. */
+  /** Object and error arguments keyed by position (`arg_0`, …). */
   extras: Record<string, unknown>;
 }
 
-/** Ring-buffer options. */
+/** Options for the viewer reporter. */
 export interface LogViewerOptions {
-  /** Max entries kept. Default `500`. */
+  /** Entries kept (oldest dropped first). Default 500; fixed by the first reporter. */
   capacity?: number;
 }
 
 const DEFAULT_CAPACITY = 500;
 
-const STORE_KEY = Symbol.for("@vsfedorenko/next-logger/log-viewer");
-
-/** Internal store shape stored on globalThis. */
 interface ViewerStore {
   buffer: LogViewerEntry[];
   capacity: number;
 }
 
-type GlobalWithStore = typeof globalThis & { [key: symbol]: ViewerStore | undefined };
+const holder = globalSingleton<{ store?: ViewerStore }>("log-viewer", () => ({}));
 
-/** The ring store, created on first access (capacity from the first caller). */
+/** The shared store, created on first use with `options.capacity`. */
 export function getStore(options?: LogViewerOptions): ViewerStore {
-  const g = globalThis as GlobalWithStore;
-  let store = g[STORE_KEY];
-  if (!store) {
-    const capacity = options?.capacity ?? DEFAULT_CAPACITY;
-    store = { buffer: [], capacity };
-    g[STORE_KEY] = store;
-  }
-  return store;
+  holder.store ??= {
+    buffer: [],
+    capacity: Math.max(1, Math.floor(options?.capacity ?? DEFAULT_CAPACITY)),
+  };
+  return holder.store;
 }
 
-/** Test hook: drop the store (unit tests reset state between cases). */
+/** Appends an entry, dropping the oldest beyond capacity. */
+export function pushEntry(entry: LogViewerEntry, options?: LogViewerOptions): void {
+  const store = getStore(options);
+  store.buffer.push(entry);
+  if (store.buffer.length > store.capacity) store.buffer.splice(0, store.buffer.length - store.capacity);
+}
+
+/** Drops the store (entries and capacity). Mainly for tests. */
 export function resetLogViewer(): void {
-  delete (globalThis as GlobalWithStore)[STORE_KEY];
+  holder.store = undefined;
 }
 
-/**
- * The captured entries, oldest first.
- *
- * Returns copies — callers (including the HTML renderer) cannot mutate
- * the ring's live state.
- */
+/** A copy of the captured entries, oldest first. */
 export function getLogViewerEntries(): readonly LogViewerEntry[] {
-  const store = getStore();
-  return store.buffer.map((e) => ({ ...e, extras: { ...e.extras } }));
+  return getStore().buffer.map((entry) => ({ ...entry, extras: { ...entry.extras } }));
 }

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   CORRELATION_CONTEXT_KEY,
   CORRELATION_HEADER,
+  sanitiseCorrelationId,
   correlationMiddleware,
   getCorrelationId,
   getOrCreateCorrelationId,
@@ -212,5 +213,26 @@ describe("correlation IDs", () => {
         expect(getCurrentLogContext()?.userId).toBe("u-9");
       });
     });
+  });
+});
+
+describe("correlation — untrusted header values", () => {
+  it("accepts short printable IDs", () => {
+    expect(sanitiseCorrelationId(" abc-123_DEF.4:5/6+7=8@9 ")).toBe("abc-123_DEF.4:5/6+7=8@9");
+  });
+
+  it("rejects values that could forge log lines or bloat every entry", () => {
+    expect(sanitiseCorrelationId("abc\nFAKE LOG LINE")).toBeNull();
+    expect(sanitiseCorrelationId("has space")).toBeNull();
+    expect(sanitiseCorrelationId('quote"d')).toBeNull();
+    expect(sanitiseCorrelationId("x".repeat(129))).toBeNull();
+    expect(sanitiseCorrelationId("")).toBeNull();
+    expect(sanitiseCorrelationId(null)).toBeNull();
+  });
+
+  it("the middleware replaces an unsafe header with a fresh UUID", () => {
+    const request = { headers: { get: () => "evil\r\ninjected" } };
+    const id = correlationMiddleware()(request, () => getCorrelationId());
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
   });
 });

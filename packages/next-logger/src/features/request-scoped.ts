@@ -1,36 +1,33 @@
 /**
- * # Request-scoped logging
- *
- * Uses Node.js `AsyncLocalStorage` to maintain per-request log context across
- * async boundaries — without threading context through every function call.
- *
- * ## Usage with Next.js App Router
+ * Request-scoped log context, on `AsyncLocalStorage`.
  *
  * ```ts
- * // middleware.ts
- * import { runWithLogContext } from "@vsfedorenko/next-logger";
- * import { headers } from "next/headers";
- *
- * export function middleware(request: NextRequest) {
- *   const requestId = request.headers.get("x-request-id") ?? crypto.randomUUID();
- *   return runWithLogContext({ requestId, route: request.nextUrl.pathname }, () =>
- *     next(request)
- *   );
+ * // app/api/orders/route.ts
+ * export async function POST(req: Request) {
+ *   return runWithLogContext({ route: "/api/orders", userId }, async () => {
+ *     console.info("creating order"); // → carries { route, userId }
+ *     ...
+ *   });
  * }
  * ```
  *
- * Inside any route handler, `getCurrentLogContext()` returns the active context
- * so you can enrich log entries with `requestId`, `userId`, etc.
+ * After `init()`, everything routed from `console.*` and the output streams
+ * carries the active context automatically. For a logger you call directly,
+ * wrap it with {@link withLogContext}.
+ *
+ * The store is process-wide, so a context opened in one bundle (middleware)
+ * is visible in another (a route handler) even when Turbopack loads this
+ * package twice.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import consola, { type ConsolaInstance, type ConsolaOptions } from "consola";
-import { defaultConsolaOptions } from "../core/defaults.js";
-import { LOG_METHODS, type LogMethodName } from "../core/wrap-logger.js";
+import { mergeConsolaOptions } from "../core/defaults.js";
+import { globalSingleton } from "../core/global.js";
+import { LOG_METHODS, mapLogger, type Logger, type LogMethodName } from "../core/logger.js";
+import { attachFields } from "./metadata.js";
 
-/**
- * Per-request context attached to all log entries within the scope.
- */
+/** Fields attached to every entry logged inside a {@link runWithLogContext} scope. */
 export interface LogContext {
   requestId?: string;
   userId?: string;
@@ -38,80 +35,54 @@ export interface LogContext {
   [key: string]: unknown;
 }
 
-const als = new AsyncLocalStorage<LogContext>();
+const storage = globalSingleton("log-context", () => new AsyncLocalStorage<LogContext>());
 
 /**
- * Runs `fn` with the given log context active. Any code inside `fn` (including
- * async descendants) can call {@link getCurrentLogContext} to retrieve it.
- *
- * Context is cleaned up automatically when `fn` returns or throws.
- *
- * @example
- * ```ts
- * runWithLogContext({ requestId: "abc-123" }, () => {
- *   // getCurrentLogContext() === { requestId: "abc-123" }
- *   logger.info("processing request");
- * });
- * ```
+ * Runs `fn` with `context` as the active log context (for everything it
+ * awaits, too) and returns its result. Scopes nest: the inner one wins.
  */
 export function runWithLogContext<T>(context: LogContext, fn: () => T): T {
-  return als.run(context, fn);
+  return storage.run(context, fn);
 }
 
-/**
- * Returns the active log context, or `null` if called outside a
- * {@link runWithLogContext} scope.
- */
+/** The active log context, or `null` outside any scope. */
 export function getCurrentLogContext(): LogContext | null {
-  return als.getStore() ?? null;
+  return storage.getStore() ?? null;
+}
+
+/** The active context's fields, or `{}`. */
+function activeFields(): Record<string, unknown> {
+  return storage.getStore() ?? {};
 }
 
 /**
- * Creates a consola instance that automatically merges the active request
- * context into every log entry's args.
- *
- * When called inside a `runWithLogContext` scope, each log entry gets an extra
- * object argument with the context fields (requestId, userId, route, ...).
- * Outside a scope, logs pass through unchanged.
- *
- * @example
- * ```ts
- * const reqLogger = createRequestLogger();
- *
- * runWithLogContext({ requestId: "abc" }, () => {
- *   reqLogger.info("hello");
- *   // Output includes: { requestId: "abc" }
- *   // {"level":"info","tag":"app","msg":"hello","requestId":"abc"}
- * });
- * ```
+ * Returns a logger that attaches the active log context to every entry (merged
+ * under the call's own object arguments, or appended), read at call time.
  */
-export function createRequestLogger(
-  options?: Partial<ConsolaOptions>,
-): ConsolaInstance {
-  const base = consola.create({
-    ...defaultConsolaOptions,
-    ...options,
-  });
+export function withLogContext(logger: Logger): Logger {
+  return mapLogger(logger, (_method, args, forward) => forward(attachFields(args, activeFields())));
+}
 
-  // Wrap each standard log method in place so the active ALS context is
-  // appended as structured data (one cast for the whole loop, not one per
-  // method). Note: children from `withTag` are NOT re-wrapped — deliberate
-  // divergence from withMetadata/sampleLogger.
-  const methods = base as unknown as Record<
-    LogMethodName,
-    (...args: unknown[]) => void
-  >;
+/**
+ * Creates a consola instance (library defaults merged with `options`) that
+ * appends the active log context to every entry. Children from `withTag`
+ * keep the behaviour.
+ */
+export function createRequestLogger(options?: Partial<ConsolaOptions>): ConsolaInstance {
+  return contextualise(consola.create(mergeConsolaOptions(options)));
+}
+
+function contextualise(instance: ConsolaInstance): ConsolaInstance {
+  const methods = instance as unknown as Record<LogMethodName, (...args: unknown[]) => void>;
   for (const method of LOG_METHODS) {
-    const fn = methods[method];
+    const original = methods[method].bind(instance);
     methods[method] = (...args: unknown[]): void => {
-      const ctx = getCurrentLogContext();
-      if (ctx && Object.keys(ctx).length > 0) {
-        fn(...args, ctx);
-        return;
-      }
-      fn(...args);
+      const context = activeFields();
+      if (Object.keys(context).length === 0) original(...args);
+      else original(...args, { ...context });
     };
   }
-
-  return base;
+  const withTag = instance.withTag.bind(instance);
+  instance.withTag = (tag: string) => contextualise(withTag(tag));
+  return instance;
 }

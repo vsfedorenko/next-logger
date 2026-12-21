@@ -4,7 +4,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.spec.ts", "test/**/*.spec.ts"],
-    resetMocks: true,
+    restoreMocks: true,
     unstubGlobals: true,
     coverage: {
       provider: "v8",

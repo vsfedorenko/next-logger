@@ -1,102 +1,56 @@
 /**
- * Redaction reporter for consola — a middleware that strips sensitive data
- * from log entries before they reach the wrapped reporter.
- *
- * The reporter is a **decorator**: it wraps any other `ConsolaReporter` (e.g.
- * the JSON reporter, the pretty console reporter, or the Sentry breadcrumb
- * reporter) and sanitises each `LogObject` before delegating. This keeps
- * redaction orthogonal to output format — you configure it once and it
- * protects every downstream sink.
- *
- * ## What gets redacted
- *
- *   1. **Pattern-based** — regexes matched against every string in `args`
- *      (string args, error messages, nested object values). Ships with
- *      sensible defaults: emails, credit-card numbers, JWT tokens, and
- *      long hex/base64 API keys.
- *   2. **Key-based** — when a plain-object arg contains a key whose name
- *      matches a known sensitive key (e.g. `password`, `token`, `apiKey`),
- *      the corresponding **value** is replaced, regardless of its type.
- *
- * ## Usage
+ * The redaction reporter: a decorator that scrubs secrets from a log entry
+ * before handing it to the reporter it wraps.
  *
  * ```ts
- * // instrumentation.ts
- * import { init, getLogger } from "@vsfedorenko/next-logger";
- * import { createJsonReporter } from "@vsfedorenko/next-logger";
- * import { createRedactionReporter } from "@vsfedorenko/next-logger";
- *
- * init();
- * const logger = getLogger();
- *
- * const json = createJsonReporter();
- * const redacting = createRedactionReporter({ reporter: json });
- * logger.setReporters([redacting]);
+ * import { createJsonReporter, createRedactionReporter } from "@vsfedorenko/next-logger";
+ * logger.setReporters([createRedactionReporter({ reporter: createJsonReporter() })]);
  * ```
  *
- * Both `patterns` and `keys` default to built-in sets; pass either to override.
+ * Two mechanisms:
+ *
+ * - **Patterns** scrub matching text anywhere in a string: the message, string
+ *   arguments, nested string values, and an `Error`'s message and stack.
+ *   Defaults: e-mail addresses, card-like digit runs, JWTs and long hex
+ *   tokens. A string pattern matches literally and case-insensitively.
+ * - **Keys** replace the whole value of any object property whose name
+ *   contains one of them, case-insensitively (`password`, `token`, `cookie`,
+ *   `authorization`, …).
+ *
+ * The original arguments are never mutated.
  */
 
-import type { ConsolaReporter, LogObject, ConsolaOptions } from "consola/core";
+import type { ConsolaOptions, ConsolaReporter, LogObject } from "consola/core";
+import type { Reporter } from "../core/reporter.js";
 
-/**
- * Options for {@link createRedactionReporter}.
- */
+/** Options for {@link createRedactionReporter}. */
 export interface RedactionOptions {
-  /**
-   * The wrapped reporter that receives the sanitised log objects.
-   *
-   * Required — the redaction reporter is a pure middleware; without a
-   * downstream sink the sanitised log is dropped.
-   */
+  /** The reporter that receives the scrubbed entry. */
   reporter: ConsolaReporter;
-  /**
-   * Regex patterns (or string literals, escaped and matched case-insensitively)
-   * applied to every string-valued piece of a log entry.
-   *
-   * Defaults to {@link DEFAULT_PATTERNS} (emails, credit cards, JWTs, API keys).
-   * Pass an explicit array to **replace** the defaults (merging is intentional
-   * opt-in — a caller that supplies `patterns` owns the full set).
-   */
+  /** Text patterns to scrub (default: {@link DEFAULT_PATTERNS}). */
   patterns?: (RegExp | string)[];
-  /**
-   * Replacement text substituted for every match.
-   *
-   * @default "[REDACTED]"
-   */
+  /** Replacement text (default: `"[REDACTED]"`). */
   replacement?: string;
-  /**
-   * Object-key names whose values should be redacted wherever they appear in
-   * plain-object args (case-insensitive, matched as a substring of the key).
-   *
-   * Defaults to {@link DEFAULT_KEYS}.
-   */
+  /** Property names whose values are replaced (default: {@link DEFAULT_KEYS}). */
   keys?: string[];
 }
 
 /**
- * Built-in regex patterns for common sensitive data.
+ * Default patterns: e-mails, card-like numbers, JWTs, long hex tokens.
  *
- *   - **Email** — RFC-5322-ish `local@domain`.
- *   - **Credit card** — 13–19 digit runs, optional `-`/space separators.
- *   - **JWT** — three base64url segments separated by dots.
- *   - **API key** — 32+ char hex or base64 runs (covers SHA-256 hashes,
- *     GitHub/AWS-style tokens, etc.).
+ * They run on every log line, so each is written to stay linear on hostile
+ * input: the e-mail pattern only starts at the beginning of a run of
+ * local-part characters and bounds each part to its RFC length (the 0.9
+ * pattern took quadratic time on a long run of such characters).
  */
 export const DEFAULT_PATTERNS: readonly RegExp[] = [
-  // Email addresses.
-  /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
-  // Credit card numbers (13–19 digits, optional spaces/dashes).
+  /(?<![a-zA-Z0-9._%+-])[a-zA-Z0-9._%+-]{1,64}@[a-zA-Z0-9-]{1,63}(?:\.[a-zA-Z0-9-]{1,63})*\.[a-zA-Z]{2,63}\b/g,
   /\b(?:\d[ -]*?){13,19}\b/g,
-  // JWT tokens: three base64url segments.
   /\beyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\b/g,
-  // Long hex / base64 API keys (≥32 chars of [0-9a-f] or base64 alphabet).
   /\b[a-fA-F0-9]{32,}\b/g,
 ];
 
-/**
- * Default sensitive object-key names (case-insensitive substring match).
- */
+/** Default sensitive key fragments (matched as case-insensitive substrings). */
 export const DEFAULT_KEYS: readonly string[] = [
   "password",
   "passwd",
@@ -112,143 +66,108 @@ export const DEFAULT_KEYS: readonly string[] = [
   "private_key",
 ];
 
-/**
- * A string used to stand in for redacted values when the caller does not
- * supply a custom {@link RedactionOptions.replacement}.
- */
+/** Default replacement text. */
 export const DEFAULT_REPLACEMENT = "[REDACTED]";
 
-/**
- * Wraps a string pattern into a global, case-insensitive regex (the form
- * required by `String.prototype.replaceAll`). Strings are source-escaped so
- * they are matched literally.
- */
-function toRegExp(pattern: RegExp | string): RegExp {
-  if (pattern instanceof RegExp) return pattern;
-  return new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+interface Scrubber {
+  text(input: string): string;
+  value(input: unknown): unknown;
 }
 
-/**
- * Applies every active pattern to a string, returning the redacted result.
- * Returns the original reference untouched when no pattern matches — this
- * keeps object identity stable for values that carry no sensitive data.
- */
-function redactString(input: string, regexes: RegExp[], replacement: string): string {
-  let result = input;
-  let matched = false;
-  for (const re of regexes) {
-    // Global regexes carry their own lastIndex; reset to avoid state bleed.
-    re.lastIndex = 0;
-    if (re.test(result)) {
-      matched = true;
+/** Compiles a pattern into a global regex (a non-global regex would replace once). */
+function compile(pattern: RegExp | string): RegExp {
+  if (typeof pattern === "string") {
+    return new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  }
+  return pattern.global ? pattern : new RegExp(pattern.source, `${pattern.flags}g`);
+}
+
+function createScrubber(options: Omit<RedactionOptions, "reporter">): Scrubber {
+  const replacement = options.replacement ?? DEFAULT_REPLACEMENT;
+  const regexes = (options.patterns ?? DEFAULT_PATTERNS).map(compile);
+  const keys = (options.keys ?? DEFAULT_KEYS).map((k) => k.toLowerCase());
+  const sensitive = (key: string): boolean => {
+    const lower = key.toLowerCase();
+    return keys.some((k) => lower.includes(k));
+  };
+
+  const text = (input: string): string => {
+    let out = input;
+    for (const re of regexes) {
       re.lastIndex = 0;
-      result = result.replace(re, replacement);
+      out = out.replace(re, replacement);
     }
-  }
-  return matched ? result : input;
-}
+    return out;
+  };
 
-/**
- * Returns `true` when `key` matches one of the configured sensitive key names
- * (case-insensitive substring match).
- */
-function isSensitiveKey(key: string, keysLower: string[]): boolean {
-  const lower = key.toLowerCase();
-  return keysLower.some((k) => lower.includes(k));
-}
+  const value = (input: unknown, seen: WeakSet<object>): unknown => {
+    if (typeof input === "string") return text(input);
+    if (typeof input !== "object" || input === null) return input;
+    if (seen.has(input)) return "[Circular]";
+    seen.add(input);
+    try {
+      if (input instanceof Error) return scrubError(input, seen);
+      if (Array.isArray(input)) return input.map((v) => value(v, seen));
+      if (input instanceof Map) {
+        return new Map(
+          [...input].map(([k, v]) => [k, typeof k === "string" && sensitive(k) ? replacement : value(v, seen)]),
+        );
+      }
+      if (input instanceof Set) return new Set([...input].map((v) => value(v, seen)));
+      if (input instanceof Date || input instanceof RegExp) return input;
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(input)) {
+        out[k] = sensitive(k) ? replacement : value(v, seen);
+      }
+      return out;
+    } finally {
+      seen.delete(input);
+    }
+  };
 
-/**
- * Deeply redacts a value:
- *   - strings run through the pattern regexes;
- *   - plain objects/arrays have sensitive-key values replaced and nested
- *     values recursed (with a circular-reference guard);
- *   - `Error` instances have their `message` redacted.
- *
- * Returns a **shallow clone** for objects/arrays so the caller's original
- * argument is never mutated.
- */
-function redactValue(
-  value: unknown,
-  regexes: RegExp[],
-  keysLower: string[],
-  replacement: string,
-  seen: WeakSet<object> = new WeakSet(),
-): unknown {
-  if (typeof value === "string") {
-    return redactString(value, regexes, replacement);
-  }
-
-  if (value instanceof Error) {
-    // Clone with a redacted message; preserve name + stack identity.
-    const clone = new (value.constructor as new (msg?: string) => Error)(
-      redactString(value.message, regexes, replacement),
-    );
-    clone.name = value.name;
-    if (value.stack) clone.stack = value.stack;
-    if (value.cause !== undefined) {
-      clone.cause = redactValue(value.cause, regexes, keysLower, replacement, seen);
+  const scrubError = (error: Error, seen: WeakSet<object>): Error => {
+    const clone = Object.create(Object.getPrototypeOf(error) as object) as Error;
+    Object.defineProperty(clone, "message", {
+      value: text(error.message),
+      writable: true,
+      configurable: true,
+    });
+    Object.defineProperty(clone, "name", { value: error.name, writable: true, configurable: true });
+    if (error.stack !== undefined) {
+      Object.defineProperty(clone, "stack", {
+        value: text(error.stack),
+        writable: true,
+        configurable: true,
+      });
+    }
+    for (const [k, v] of Object.entries(error)) {
+      (clone as unknown as Record<string, unknown>)[k] = sensitive(k) ? replacement : value(v, seen);
+    }
+    if (error.cause !== undefined) {
+      Object.defineProperty(clone, "cause", {
+        value: value(error.cause, seen),
+        writable: true,
+        configurable: true,
+      });
     }
     return clone;
-  }
+  };
 
-  if (value === null || typeof value !== "object") {
-    return value;
-  }
-
-  // Object / array — guard against cycles.
-  if (seen.has(value as object)) return "[Circular]";
-  seen.add(value as object);
-
-  if (Array.isArray(value)) {
-    return value.map((v) => redactValue(v, regexes, keysLower, replacement, seen));
-  }
-
-  const obj = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(obj)) {
-    out[key] = isSensitiveKey(key, keysLower)
-      ? replacement
-      : redactValue(val, regexes, keysLower, replacement, seen);
-  }
-  return out;
+  return { text, value: (input) => value(input, new WeakSet()) };
 }
 
-/**
- * Creates a redaction reporter that wraps another consola reporter.
- *
- * For every incoming {@link LogObject}, the reporter produces a **sanitised
- * shallow copy** (`args` replaced with redacted equivalents) and forwards it
- * to the wrapped reporter. The original `logObj` is never mutated.
- *
- * @param options configuration — see {@link RedactionOptions}.
- * @returns a `ConsolaReporter` decorator.
- */
-export function createRedactionReporter(options: RedactionOptions): ConsolaReporter {
+/** Wraps `options.reporter` so it only ever sees scrubbed entries. */
+export function createRedactionReporter(options: RedactionOptions): Reporter {
+  const scrub = createScrubber(options);
   const wrapped = options.reporter;
-  const replacement = options.replacement ?? DEFAULT_REPLACEMENT;
-  const patterns = options.patterns ?? [...DEFAULT_PATTERNS];
-  const regexes = patterns.map(toRegExp);
-  const keysLower = (options.keys ?? [...DEFAULT_KEYS]).map((k) => k.toLowerCase());
-
   return {
-    log(logObj: LogObject, ctx: { options: ConsolaOptions }): void {
-      const args = logObj.args ?? [];
-      const redactedArgs = args.map((arg) =>
-        redactValue(arg, regexes, keysLower, replacement),
-      );
-
-      const sanitised: LogObject = {
+    log(logObj, ctx) {
+      const clean: LogObject = {
         ...logObj,
-        // Redact the optional top-level message too (consola populates it
-        // for interpolated messages).
-        message:
-          typeof logObj.message === "string"
-            ? redactString(logObj.message, regexes, replacement)
-            : logObj.message,
-        args: redactedArgs,
+        message: typeof logObj.message === "string" ? scrub.text(logObj.message) : logObj.message,
+        args: (logObj.args ?? []).map((arg) => scrub.value(arg)),
       };
-
-      wrapped.log(sanitised, ctx);
+      wrapped.log(clean, ctx ?? { options: {} as ConsolaOptions });
     },
   };
 }

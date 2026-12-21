@@ -1,47 +1,46 @@
-import type { ConsolaInstance } from "consola/core";
-import type { Logger } from "./core/backend.js";
-import { buildLogger } from "./config/logger.js";
-import { captureStreams } from "./patches/capture.js";
-import { patchConsole } from "./patches/console.js";
+/**
+ * Runtime setup: build the logger and route the process' output through it.
+ */
 
-// The consola backend is always available (consola is the default).
-// Other backends (pino, etc.) register on demand — import them explicitly
-// in your instrumentation if you want to use them:
-//
-//   import "@vsfedorenko/next-logger/backends/pino"; // side-effect: registers "pino"
-//
-// This keeps optional peer deps (pino, sentry, ...) out of the main bundle
-// for apps that only use consola.
+import { buildLogger } from "./config/logger.js";
+import { globalSingleton } from "./core/global.js";
+import { mapLogger, type Logger } from "./core/logger.js";
+import { attachFields, resolveMetadataFromEnv } from "./features/metadata.js";
+import { getCurrentLogContext } from "./features/request-scoped.js";
+import { captureStreams, releaseStreams } from "./patches/capture.js";
+import { patchConsole, unpatchConsole } from "./patches/console.js";
+import { flushReporters } from "./reporters/batching.js";
+
+// The default backend is always registered. Others (pino, winston) register
+// when their subpath is imported, keeping optional peers out of this bundle.
 import "./backends/consola.js";
 
-/**
- * Options for {@link init}.
- */
+export type { ConsolaInstance } from "consola/core";
+
+/** Options for {@link init}. */
 export interface InitOptions {
   /**
-   * Patch the global `console.*` on top of the stream capture (default
-   * `true`). The patch preserves console-call level accuracy (`warn`/
-   * `error`) and the `console` tag; set `false` to rely on the stream
-   * capture alone.
+   * Route `console.{log,info,debug,warn,error}` through the logger (default
+   * `true`). Keeps the exact level of each console call.
    */
   readonly console?: boolean;
+  /**
+   * Route raw writes to `process.stdout` / `process.stderr` through the logger
+   * (default `true`). Catches output that bypasses `console`.
+   */
+  readonly streams?: boolean;
 }
 
-let active: Logger | null = null;
+interface RuntimeState {
+  logger?: Logger;
+}
+
+const runtime = globalSingleton<RuntimeState>("runtime", () => ({}));
 
 /**
- * Initialises `@vsfedorenko/next-logger`.
- *
- * Builds the shared logger from the `NEXT_LOGGER_CONFIG` env var (injected at
- * build time by {@link withLogger}) and captures `process.stdout`/`stderr` so
- * all diagnostic output — application logs AND Next.js' own internal logs —
- * flows through one level-controllable sink. Each captured line is re-emitted
- * once as the logger's formatted output (replace mode); the capture never
- * mirrors raw bytes. Call once from your `instrumentation.ts`
- * `register()` hook:
+ * Initialises the logger. Call it once from `instrumentation.ts`:
  *
  * ```ts
- * // instrumentation.ts (project root)
  * export async function register() {
  *   if (process.env.NEXT_RUNTIME === "nodejs") {
  *     const { init } = await import("@vsfedorenko/next-logger");
@@ -50,48 +49,61 @@ let active: Logger | null = null;
  * }
  * ```
  *
- * Returns the configured logger. Idempotent — a second call is a no-op that
- * returns the existing instance.
+ * It builds the logger from the config {@link withLogger} put in
+ * `NEXT_LOGGER_CONFIG`, then routes `console.*` and the output streams through
+ * it. Routed entries carry the `LOG_METADATA` fields and the active
+ * request context (`runWithLogContext`, `correlationMiddleware`).
+ *
+ * Idempotent across the whole process — a second call, an HMR re-run, or a
+ * second copy of the package returns the logger built first.
  */
 export function init(options: InitOptions = {}): Logger {
-  if (active) return active;
+  if (runtime.logger) return runtime.logger;
 
-  const instance = buildLogger();
-  active = instance;
+  const logger = buildLogger();
+  runtime.logger = logger;
 
-  // Stream-level capture: every line the process writes — direct
-  // process.stdout.write, Next.js internals, plugin output — flows through
-  // the logger. Replaces each line with the logger's formatted output and
-  // never re-captures the pipeline's own output.
-  captureStreams(instance);
-
-  // The console patch keeps console-call level accuracy (warn/error) that
-  // the stream level cannot see; its already-logged lines are filtered out
-  // of the capture by the own-output detector.
-  if (options.console !== false) {
-    patchConsole(instance);
-  }
-
-  return instance;
+  const routed = enrich(logger, resolveMetadataFromEnv());
+  if (options.streams !== false) captureStreams(routed);
+  if (options.console !== false) patchConsole(routed);
+  return logger;
 }
 
 /**
- * Returns the logger built by {@link init}. Throws if {@link init} has not
- * been called yet.
+ * The logger built by {@link init}. With the default consola backend it is a
+ * `ConsolaInstance` (narrow with `as ConsolaInstance` to reach `addReporter`).
  *
- * The return type is `Logger` (the backend-agnostic interface). When using the
- * default consola backend, the instance is also a full `ConsolaInstance` —
- * narrow with `as ConsolaInstance` when you need consola-specific methods
- * (e.g. `addReporter`).
+ * @throws When {@link init} has not run.
  */
 export function getLogger(): Logger {
-  if (!active) {
-    throw new Error(
-      "@vsfedorenko/next-logger: call init() before getLogger().",
-    );
+  if (!runtime.logger) {
+    throw new Error("@vsfedorenko/next-logger: call init() before getLogger().");
   }
-  return active;
+  return runtime.logger;
 }
 
-// Re-export for type narrowing convenience.
-export type { ConsolaInstance };
+/**
+ * Undoes {@link init}: restores `console` and the output streams, flushes the
+ * batching reporters (Datadog, OTLP) and forgets the logger, so `init()` can
+ * run again. Call it on graceful shutdown to send the last batch.
+ */
+export async function shutdown(): Promise<void> {
+  unpatchConsole();
+  releaseStreams();
+  runtime.logger = undefined;
+  await flushReporters();
+}
+
+/** Attaches the deployment metadata and the active request context to every entry. */
+function enrich(logger: Logger, metadata: Record<string, unknown>): Logger {
+  const hasMetadata = Object.keys(metadata).length > 0;
+  return mapLogger(logger, (_method, args, forward) => {
+    const context = getCurrentLogContext();
+    const hasContext = context !== null && Object.keys(context).length > 0;
+    if (!hasMetadata && !hasContext) {
+      forward(args);
+      return;
+    }
+    forward(attachFields(args, hasContext ? { ...metadata, ...context } : metadata));
+  });
+}

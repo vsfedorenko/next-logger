@@ -74,7 +74,7 @@ describe("real Next.js app (pino backend)", () => {
   // Hit /api/log and return only the pino logs emitted SINCE the call.
   async function logsSinceHit(): Promise<PinoLog[]> {
     const before = output().length;
-    const res = await fetch(`${BASE}/api/log`);
+    const res = await fetch(`${BASE}/api/log`, { headers: { "X-Request-ID": "e2e-pino-1" } });
     expect(res.ok).toBe(true);
     await sleep(1000); // let pino flush
     return parseJsonLines<PinoLog>(output().slice(before), ["level", "msg"]);
@@ -89,6 +89,15 @@ describe("real Next.js app (pino backend)", () => {
     expect(entry?.time).toBeGreaterThan(0);
     expect(entry?.pid).toBeGreaterThan(0);
     expect(typeof entry?.hostname).toBe("string");
+  }, 30_000);
+
+  it("maps object arguments and the request context onto pino fields", async () => {
+    const logs = await logsSinceHit();
+    const entry = logs.find((e) => e.msg === "E2E_OBJECT") as Record<string, unknown> | undefined;
+    expect(entry, "expected E2E_OBJECT in pino JSON output").toBeTruthy();
+    expect(entry?.order).toEqual({ id: 42, items: ["a", "b"] });
+    expect(entry?.requestId).toBe("e2e-pino-1");
+    expect(entry?.tag).toBe("console");
   }, 30_000);
 
   it("routes console.warn through pino (warn = 40)", async () => {

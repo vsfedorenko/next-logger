@@ -70,7 +70,7 @@ describe("real Next.js app (winston backend)", () => {
   // Hit /api/log and return only the winston logs emitted SINCE the call.
   async function logsSinceHit(): Promise<WinstonLog[]> {
     const before = output().length;
-    const res = await fetch(`${BASE}/api/log`);
+    const res = await fetch(`${BASE}/api/log`, { headers: { "X-Request-ID": "e2e-winston-1" } });
     expect(res.ok).toBe(true);
     await sleep(1000); // let winston flush
     return parseJsonLines<WinstonLog>(stripAnsi(output().slice(before)), ["level", "message"]);
@@ -84,6 +84,19 @@ describe("real Next.js app (winston backend)", () => {
       "expected E2E_CONSOLE_TEST in winston JSON output",
     ).toBeTruthy();
     expect(entry?.level).toBe("info");
+  }, 30_000);
+
+  it("keeps object arguments and the request context as winston metadata", async () => {
+    const logs = await logsSinceHit();
+    const entry = logs.find((e) => e.message === "E2E_OBJECT") as Record<string, unknown> | undefined;
+    expect(entry, "expected E2E_OBJECT in winston JSON output").toBeTruthy();
+    expect(entry?.order).toEqual({ id: 42, items: ["a", "b"] });
+    expect(entry?.requestId).toBe("e2e-winston-1");
+  }, 30_000);
+
+  it("emits each console call once (winston output is not re-captured)", async () => {
+    const logs = await logsSinceHit();
+    expect(logs.filter((e) => e.message === "E2E_CONSOLE_TEST")).toHaveLength(1);
   }, 30_000);
 
   it("routes console.warn through winston (level warn, stderr)", async () => {

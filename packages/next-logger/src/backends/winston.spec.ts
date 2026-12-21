@@ -6,7 +6,6 @@ import {
   winstonLabelToConsola,
 } from "./winston.js";
 import { getBackend, hasBackend } from "../core/backend.js";
-import type { Logger } from "../core/backend.js";
 
 /**
  * Winston backend adapter tests.
@@ -237,5 +236,78 @@ describe("registerWinstonBackend", () => {
     registerWinstonBackend();
     registerWinstonBackend();
     expect(hasBackend("winston")).toBe(true);
+  });
+});
+
+describe("createWinstonBackend — logger resolution (injected winston)", () => {
+  function fakeWinston(registered: string[] = [], extra: Record<string, unknown> = {}) {
+    const made: Array<Record<string, unknown>> = [];
+    const logger = (name: string) => ({
+      name,
+      level: "info",
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+      debug: () => {},
+      verbose: () => {},
+      child: () => logger(`${name}/child`),
+    });
+    const module = {
+      createLogger: (options: Record<string, unknown>) => {
+        made.push(options);
+        return logger("created");
+      },
+      loggers: {
+        has: (id: string) => registered.includes(id),
+        // Like winston: get() CREATES a logger for an unknown id.
+        get: (id: string) => logger(registered.includes(id) ? id : `auto:${id}`),
+      },
+      ...extra,
+    };
+    return { module, made };
+  }
+
+  it("uses the container logger named by backendOptions.logger", () => {
+    const { module } = fakeWinston(["app"]);
+    const adapter = createWinstonBackend(() => module);
+    expect(() => adapter({ logger: "app" })).not.toThrow();
+  });
+
+  it("fails on an unknown container id instead of using an auto-created empty logger", () => {
+    const { module } = fakeWinston(["app"]);
+    expect(() => createWinstonBackend(() => module)({ logger: "missing" })).toThrow(
+      /logger="missing" does not exist in winston.loggers/,
+    );
+  });
+
+  it("builds a logger when transports / format / silent are given", () => {
+    const { module, made } = fakeWinston();
+    createWinstonBackend(() => module)({ silent: true });
+    expect(made).toEqual([{ silent: true }]);
+  });
+
+  it("falls back to the container's default logger, then to winston.configure()'s", () => {
+    expect(() => createWinstonBackend(() => fakeWinston(["default"]).module)({})).not.toThrow();
+    const configured = { info: () => {}, level: "warn", child: () => configured };
+    const { module } = fakeWinston([], { log: configured });
+    expect(createWinstonBackend(() => module)({}).level).toBe(1);
+  });
+
+  it("throws when no logger can be resolved", () => {
+    expect(() => createWinstonBackend(() => fakeWinston().module)({})).toThrow(
+      /could not resolve a winston logger/,
+    );
+  });
+
+  it("applies backendOptions.level", () => {
+    const logger = createWinstonBackend(() => fakeWinston(["app"]).module)({ logger: "app", level: "debug" });
+    expect(logger.level).toBe(4);
+  });
+
+  it("explains how to install winston when it is missing", () => {
+    const adapter = createWinstonBackend(() => {
+      throw new Error("Cannot find module 'winston'");
+    });
+    expect(() => adapter({})).toThrow(/requires the "winston" package\. Install it: npm install winston/);
   });
 });

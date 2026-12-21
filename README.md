@@ -8,18 +8,16 @@
 
 > Languages: **English** | [Русский](README.ru.md) | [中文](README.zh.md)
 
-A **universal structured logging kit for Next.js** — patches Next.js'
-internal logger and the global `console.*` sink, routing all server-side
-output through a single level-controllable [consola](https://github.com/unjs/consola)
-instance with pluggable reporters for structured **JSON logging**, **Sentry**,
-and beyond. Works with the App Router, Turbopack, and Node.js
-instrumentation — no custom server, no module monkey-patching.
+A **universal structured logging kit for Next.js**. Every line your server
+prints — `console.*` calls, Next.js' own output, raw writes to stdout and
+stderr — flows through one level-controlled logger
+([consola](https://github.com/unjs/consola) by default, pino or winston on
+request) with pluggable reporters for **JSON**, **Sentry**, **Datadog**,
+**OpenTelemetry** and more. Request IDs and deployment metadata are attached
+automatically. Works with the App Router, Turbopack and Node.js
+instrumentation — no custom server, no patching of Next.js internals.
 
-Wraps the global `console.*` — the same sink Next.js' own internal logger
-funnels through — so all diagnostic output flows through a single
-level-controllable [consola](https://github.com/unjs/consola) instance, with
-pluggable reporters for structured **JSON** and more. No custom server, no
-module monkey-patching (which is unreachable under Turbopack anyway).
+> Upgrading from 0.9? See [docs/MIGRATION-1.0.md](docs/MIGRATION-1.0.md).
 
 Inspired by [`sainsburys-tech/next-logger`](https://github.com/sainsburys-tech/next-logger),
 which does the same with [pino](https://getpino.io). This package swaps pino
@@ -83,13 +81,49 @@ withLogger({
 })
 ```
 
-Only serialisable consola options are supported (`level`, `formatOptions`, …).
+Only serialisable options are supported (`level`, `formatOptions`, …):
+`withLogger` throws a `TypeError` naming the offending key if you pass a
+function or a class instance, instead of silently dropping it. Register live
+objects in `instrumentation.ts` with `defineReporter()` / `defineBackend()`
+and reference them by name.
 
-### Skip console patching
+`withLogger(...)` also accepts a [config function](https://nextjs.org/docs/app/api-reference/config/next-config-js)
+(`(phase, { defaultConfig }) => config`, sync or async).
 
-`init({ console: false })` builds the logger without wrapping `console.*`.
-Use this if you want the configured consola instance (via `getLogger()`) for
-manual logging but prefer to leave the global `console` untouched.
+### What `init()` routes
+
+| Option            | Default | Effect                                                                 |
+|-------------------|---------|------------------------------------------------------------------------|
+| `console`         | `true`  | Route `console.{log,info,debug,warn,error}`, keeping each call's level. |
+| `streams`         | `true`  | Route raw writes to `process.stdout` / `stderr` (output that bypasses `console`). |
+
+`init({ console: false, streams: false })` builds the logger without touching
+anything global — use `getLogger()` for manual logging.
+
+`init()` is idempotent for the whole process: a second call, an HMR re-run, or
+a second copy of the package loaded by Turbopack returns the logger built
+first. `await shutdown()` undoes it — restores `console` and the streams and
+flushes the batching reporters (Datadog, OTLP) — so call it on graceful
+shutdown to send the last batch.
+
+### Request context and deployment metadata
+
+Everything routed from `console.*` and the streams carries:
+
+- the fields of `LOG_METADATA` (a JSON object, e.g. `{"service":"web","version":"1.4.0"}`);
+- the active request context — see [Correlation IDs](#correlation-ids) and
+  `runWithLogContext`.
+
+The fields are merged into the call's own object argument when it has one,
+or appended as a trailing object:
+
+```ts
+console.info("order placed", { orderId: 42 });
+// → info("order placed", { service: "web", requestId: "…", orderId: 42 })
+```
+
+`getLogger()` returns the plain backend logger; wrap it with
+`withLogContext(getLogger())` to get the same behaviour for direct calls.
 
 ### Backends that write to `console`
 
@@ -138,11 +172,29 @@ withLogger({ backend: "winston" })({
 | `pino`    | `pino`   | JSON-first, high performance. Optional peer dependency.       |
 | `winston` | `winston`| Versatile, transport-based. Optional peer dependency.         |
 
-Use `backend` in `withLogger` to select:
+Use `backend` in `withLogger` to select, and import the backend's subpath in
+`instrumentation.ts` so it registers:
 
 ```ts
 withLogger({ backend: "pino", backendOptions: { name: "api" } })
 ```
+
+```ts
+// instrumentation.ts
+import "@vsfedorenko/next-logger/backends/pino";
+```
+
+The pino backend maps console-style arguments onto pino's
+`(mergingObject, msg)` call: plain-object arguments are merged into the
+record, the first `Error` becomes `err` (pino's standard serializer), other
+objects land in `args`, and the strings, numbers and error messages form
+`msg` (printf placeholders applied). So `console.error("payment failed",
+err, { orderId })` becomes `{"err":{…},"orderId":…,"msg":"payment failed card declined"}`.
+
+The winston backend passes arguments through unchanged, so winston's own
+formats decide the output. `backendOptions.logger` names a logger in
+`winston.loggers`; an unknown name fails at `init()` instead of silently
+creating an empty logger.
 
 ## Log level
 
@@ -176,22 +228,23 @@ Newline-delimited JSON to stdout (errors → stderr), suitable for structured-lo
 aggregators (Loki, Datadog, CloudWatch, Elasticsearch). Best for production.
 
 ```json
-{"level":"info","type":"log","tag":"console","msg":"API /api/hello hit","date":"2026-07-12T10:00:00.000Z"}
+{"level":"info","type":"info","tag":"console","msg":"order 42 placed in 18 ms","date":"2026-07-12T10:00:00.000Z","args":[{"requestId":"…"}]}
 ```
 
 Each line contains:
 
 | Field   | Description                                                                  |
 |---------|------------------------------------------------------------------------------|
-| `level` | Named level (`error`/`warn`/`info`/`debug`/`trace`)                          |
-| `type`  | Consola log type (e.g. `error`, `warn`, `info`, `success`, `ready`, `event`) |
-| `tag`   | The consola tag (`next.js`, `console`, …)                                    |
-| `msg`   | The message string (multi-arg strings joined with space)                     |
+| `level` | Named level (`error`/`warn`/`log`/`info`/`debug`/`trace`)                    |
+| `type`  | Consola log type (e.g. `error`, `warn`, `info`, `success`, `ready`)          |
+| `tag`   | The tag (`next.js`, `console`, `stdout`, …), `""` when untagged              |
+| `msg`   | Every string, number and boolean argument plus error messages, in call order, joined with spaces; printf placeholders (`%s %d %i %f %j %o %O %%`) applied |
 | `date`  | ISO 8601 timestamp                                                            |
-| `args`  | Additional structured arguments (omitted when none)                          |
+| `args`  | The object, array and error arguments (omitted when none)                    |
 
-Errors are serialised as `{ name, message, stack }`. Circular references become
-`[Circular]`. BigInts become strings.
+Errors are serialised as `{ name, message, stack, cause, …own fields }` (so a
+`code` or `status` survives). Circular references become `[Circular]`;
+BigInts, `Map`, `Set`, dates and typed arrays get readable JSON forms.
 
 ## Redaction
 
@@ -387,12 +440,13 @@ logger.addReporter(
 ```
 
 Entries buffer and flush when `batchSize` entries accumulate or every
-`flushIntervalMs` — whichever comes first. The reporter exposes an
-explicit `flush()` — call it from a shutdown hook (`SIGTERM`, serverless
-freeze) so entries buffered below the threshold are shipped instead of
-lost at process exit. Failures never throw from `log()`: a failed batch
-is dropped with a single stderr warning. Without an API key the reporter
-warns once and becomes a silent no-op.
+`flushIntervalMs` — whichever comes first. `flush()` returns a promise that
+settles when the requests in flight are done; every batching reporter is
+also flushed on `beforeExit` and by `shutdown()`. Failures never throw from
+`log()`: a network error or a non-2xx response (a wrong API key, say) is
+reported on stderr, at most once a minute per message. Without an API key
+the reporter warns once and becomes a silent no-op. Each entry carries its
+own `date` and the tag as `logger.name`.
 
 ### Options
 
@@ -436,10 +490,14 @@ Environment resolution (spec-compliant):
 | `OTEL_EXPORTER_OTLP_ENDPOINT`       | Generic base — `/v1/logs` is appended per spec.     |
 | `OTEL_SERVICE_NAME`                 | Resource `service.name` when `serviceName` is unset.|
 
-Entries map to OTLP `LogRecord`s: consola's numeric level becomes
-`severityNumber`/`severityText`, string args join into `body`, `Error`
-args land as structured `exception` attributes, and `service.name` rides
-the resource. Records buffer and flush when `batchSize` accumulate or
+Entries map to OTLP `LogRecord`s following the OTLP/JSON encoding: the
+message is the `body` (`{ "stringValue": … }`), object arguments become
+`arg_N` attributes encoded as `AnyValue`s (`kvlistValue`, `intValue`, …),
+errors become `arg_N.exception` (`type`, `message`, `stacktrace`), the tag
+becomes `log.tag`, and `service.name` rides the resource. Severities use the
+spec's numbers: error 17, warn 13, info 9, debug 5, trace 1, fatal 21.
+Request headers also come from `OTEL_EXPORTER_OTLP_HEADERS` /
+`OTEL_EXPORTER_OTLP_LOGS_HEADERS` (`key=value,key2=value2`). Records buffer and flush when `batchSize` accumulate or
 every `flushIntervalMs`; the explicit `flush()` ships tail records from a
 shutdown hook. Failures never throw from `log()`: a failed batch is
 dropped with a single stderr warning. Without an endpoint the reporter
@@ -484,6 +542,8 @@ export const GET = logViewerHandler;
   level colors, expandable extras).
 - `GET /__logs?format=json` — the raw entries as JSON for tooling or a
   custom UI.
+- `?level=warn` (a name or number) keeps that level and more severe;
+  `?tag=next.js` keeps one tag. Both combine with `format=json`.
 
 The buffer lives on `globalThis` (registered symbol) so the
 instrumentation bundle and the route bundle — which Turbopack keeps as
@@ -656,19 +716,29 @@ bundle, use `NEXT_PUBLIC_LOG_LEVEL`.
    time, so the runtime reads it as `process.env.NEXT_LOGGER_CONFIG` with no
    file-system or Next.js-internal imports.
 
-2. **Console-sink patch** (`patches/console.ts`, runtime) — wraps
-   `console.{log,debug,info,warn,error}` so every call routes through the
-   shared consola instance. `log` and `info` both map to consola `info`.
+2. **Console patch** (`patches/console.ts`) — wraps
+   `console.{log,debug,info,warn,error}` so every call goes through the
+   logger at its own level (`log` and `info` map to `info`). Next.js' own
+   logger prints through the same `console`, so its output is covered without
+   touching Next.js internals (which Turbopack bundles out of reach anyway).
 
-3. **Next-log classifier** (`patches/next.ts`, runtime) — inspects each
-   `console.*` call: if the first argument looks like Next.js output, the line
-   is tagged `next.js`; otherwise it's tagged `console`. A line counts as
-   Next.js when, after ANSI stripping, it either carries a marker symbol
-   (`▲`, `✓`, `⚠`, `●`, `✗`, …), optionally behind an `ℹ` info prefix, or
-   matches the dev-server request-log shape (`GET /path 200 in 716ms …`), or
-   opens with a bracketed component prefix (`[MDX] …`, `[console 6:12 PM] …`).
-   This works under Turbopack, where the old `require.cache`-based
-   monkeypatch is dead (Next's logger lives in a separate bundled instance).
+3. **Stream capture** (`patches/capture.ts`) — wraps `process.stdout.write`
+   and `process.stderr.write` for output that bypasses `console`. One `write()`
+   is one entry (a stack trace stays together), partial lines are held until
+   their newline, and spinner redraws pass through untouched.
+
+4. **Next.js classifier** (`patches/next.ts`) — tags a line `next.js` when it
+   starts with a Next.js marker (`▲ ✓ ● ○ ⚠ ⨯ ✗`, optionally behind `ℹ`), is a
+   request log (`GET /path 200 in 716ms`, level from the status) or opens with
+   a bracketed component prefix (`[MDX] …`). Everything else is tagged
+   `console`, `stdout` or `stderr` — never dropped.
+
+5. **Reentrancy guard** (`core/guard.ts`) — while the logger runs, the
+   patches step aside, so the logger's own output (and a reporter that prints
+   through `console`) is never captured again. All of this state is
+   process-wide (`globalThis`), so HMR re-runs and duplicate Turbopack copies
+   of the package share one patch, one capture, one request-context store
+   and one set of registries.
 
 ### Empty-message skipping
 
@@ -714,7 +784,7 @@ const rate = resolveSampleRate(); // 0.1 (or 1.0 when unset)
 
 ### `sampleLogger`
 
-Wrap any {@link Logger} so each log call is sampled at the given rate. The
+Wrap any `Logger` so each log call is sampled at the given rate. The
 returned logger preserves `withTag` — a child logger is sampled independently
 with its own counter, so tagging doesn't change the effective ratio.
 
@@ -727,6 +797,10 @@ const noisy = sampleLogger(getLogger(), 0.1);
 noisy.info("request handled", { path: "/healthz" });
 noisy.withTag("db").debug("query"); // still ~10%
 ```
+
+`error` and `fatal` calls are never sampled — dropping errors to save volume
+is almost never intended. Pass `{ always: [] }` as the third argument to
+sample every method, or list the methods that must always pass.
 
 ### `createSamplingWrapper`
 
@@ -755,6 +829,12 @@ Every request gets a unique correlation ID (or reuses the one carried by the
 `X-Request-ID` header) that flows through the same `AsyncLocalStorage` used by
 the request-scoped logger — so it appears in every log entry for that request
 with zero manual threading.
+
+Everything logged while the request is handled — `console.*` included —
+carries `{ requestId }`. The incoming `X-Request-ID` header is only trusted
+when it is at most 128 printable characters without spaces or quotes
+(`sanitiseCorrelationId`); anything else (a newline that could forge a log
+line, a huge value) is replaced by a fresh UUID.
 
 ### `correlationMiddleware`
 
@@ -858,12 +938,14 @@ never mutated; new objects are produced per call.
 ### `LOG_METADATA` / `resolveMetadataFromEnv`
 
 Set deployment-wide metadata (service name, version, region) once via the
-`LOG_METADATA` environment variable — a JSON object:
+`LOG_METADATA` environment variable — a JSON object. `init()` attaches it to
+everything routed from `console.*` and the output streams:
 
 ```bash
-# Apply at boot without touching application code.
 LOG_METADATA='{"service":"api","version":"1.0"}' next start
 ```
+
+For a logger you call directly, wrap it yourself:
 
 ```ts
 import { getLogger, withMetadata, resolveMetadataFromEnv } from "@vsfedorenko/next-logger";

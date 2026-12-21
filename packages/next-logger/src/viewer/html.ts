@@ -2,6 +2,7 @@
  * Dependency-free HTML rendering for the dev log viewer page.
  */
 
+import { toJsonSafe } from "../core/record.js";
 import type { LogViewerEntry } from "./store.js";
 
 /** Escape text for safe interpolation into the HTML shell. */
@@ -16,15 +17,8 @@ function escapeHtml(s: string): string {
 
 /** JSON.stringify that never throws on circular structures. */
 function safeJson(value: unknown): string {
-  const seen = new WeakSet<object>();
   try {
-    return JSON.stringify(value, (_k, v) => {
-      if (typeof v === "object" && v !== null) {
-        if (seen.has(v)) return "[Circular]";
-        seen.add(v);
-      }
-      return v;
-    }) ?? "undefined";
+    return JSON.stringify(toJsonSafe(value), null, 2) ?? "undefined";
   } catch {
     return String(value);
   }

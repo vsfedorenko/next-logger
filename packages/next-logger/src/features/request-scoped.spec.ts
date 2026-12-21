@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   runWithLogContext,
   getCurrentLogContext,
   createRequestLogger,
+  withLogContext,
   type LogContext,
 } from "./request-scoped.js";
 
@@ -114,7 +115,7 @@ describe("request-scoped logging", () => {
       const calls: unknown[][] = [];
       const logger = createRequestLogger({ level: 5 });
 
-      logger.info = (...args: unknown[]) => {
+      (logger as unknown as { info: (...args: unknown[]) => void }).info = (...args: unknown[]) => {
         calls.push(args);
       };
 
@@ -143,7 +144,7 @@ describe("request-scoped logging", () => {
       const calls: unknown[][] = [];
       const logger = createRequestLogger({ level: 5 });
 
-      logger.info = (...args: unknown[]) => {
+      (logger as unknown as { info: (...args: unknown[]) => void }).info = (...args: unknown[]) => {
         calls.push(args);
       };
 
@@ -154,6 +155,61 @@ describe("request-scoped logging", () => {
       // Empty context should NOT be appended.
       expect(calls).toHaveLength(1);
       expect(calls[0]).toEqual(["empty ctx"]);
+    });
+  });
+});
+
+describe("withLogContext / createRequestLogger children", () => {
+  function recorder() {
+    const calls: unknown[][] = [];
+    const make = (): import("../core/logger.js").Logger => ({
+      level: 5,
+      trace: (...a) => void calls.push(a),
+      debug: (...a) => void calls.push(a),
+      info: (...a) => void calls.push(a),
+      warn: (...a) => void calls.push(a),
+      error: (...a) => void calls.push(a),
+      fatal: (...a) => void calls.push(a),
+      log: (...a) => void calls.push(a),
+      withTag: () => make(),
+    });
+    return { logger: make(), calls };
+  }
+
+  it("withLogContext merges the active context into object args, or appends it", () => {
+    const { logger, calls } = recorder();
+    const log = withLogContext(logger);
+    runWithLogContext({ requestId: "r1" }, () => {
+      log.info("plain");
+      log.info("with object", { userId: 2 });
+    });
+    log.info("outside");
+    expect(calls).toEqual([
+      ["plain", { requestId: "r1" }],
+      ["with object", { requestId: "r1", userId: 2 }],
+      ["outside"],
+    ]);
+  });
+
+  it("withLogContext children keep the behaviour", () => {
+    const { logger, calls } = recorder();
+    runWithLogContext({ route: "/x" }, () => withLogContext(logger).withTag("db").debug("q"));
+    expect(calls).toEqual([["q", { route: "/x" }]]);
+  });
+
+  it("createRequestLogger children from withTag still carry the context", () => {
+    const calls: unknown[][] = [];
+    const logger = createRequestLogger({ level: 5, reporters: [{ log: (o) => void calls.push(o.args) }] });
+    runWithLogContext({ requestId: "r9" }, () => logger.withTag("api").info("tagged"));
+    expect(calls).toEqual([["tagged", { requestId: "r9" }]]);
+  });
+
+  it("one context store is shared by every copy of the module", async () => {
+    const { vi } = await import("vitest");
+    vi.resetModules();
+    const other = await import("./request-scoped.js");
+    runWithLogContext({ requestId: "shared" }, () => {
+      expect(other.getCurrentLogContext()).toEqual({ requestId: "shared" });
     });
   });
 });

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import consolaBase from "consola";
 import { createConsolaBackend, registerConsolaBackend } from "./consola.js";
 import { getBackend, hasBackend } from "../core/backend.js";

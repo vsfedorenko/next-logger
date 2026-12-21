@@ -31,4 +31,36 @@ export default tseslint.config(
       "no-control-regex": "off",
     },
   },
+  // Layering (see CONTRIBUTING.md): a module imports only from its own layer
+  // and the layers below it.
+  layer(["src/core/**"], ["reporters", "patches", "features", "viewer", "backends", "config"]),
+  layer(["src/reporters/**", "src/patches/**", "src/features/**", "src/viewer/**"], ["backends", "config"]),
+  layer(["src/backends/**"], ["config", "patches", "features", "viewer"]),
+  layer(["src/config/**"], ["patches", "features", "viewer"]),
 );
+
+function layer(files, forbidden) {
+  return {
+    files,
+    ignores: ["**/*.spec.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                ...forbidden.map((dir) => `../${dir}/*`),
+                "../index.js",
+                "../init.js",
+                "../browser.js",
+                "../log-viewer.js",
+              ],
+              message: "Layer violation — see the layering rules in CONTRIBUTING.md.",
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
