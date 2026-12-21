@@ -59,6 +59,23 @@ jobs:
       - name: Test coverage
         if: matrix.node-version == 24
         run: cd packages/next-logger && bun x vitest run --coverage
+      - name: Check package contents
+        if: matrix.node-version == 24
+        working-directory: packages/next-logger
+        run: |
+          npm pack --dry-run --json > pack.json
+          node -e "
+            const files = require('./pack.json')[0].files.map((f) => f.path);
+            const need = ['README.md', 'LICENSE', 'dist/index.js', 'dist/index.d.ts'];
+            const missing = need.filter((f) => !files.includes(f));
+            const leaked = files.filter((f) => /\\.spec\\./.test(f));
+            if (missing.length || leaked.length) {
+              console.error('missing:', missing, 'leaked:', leaked);
+              process.exit(1);
+            }
+            console.log(files.length + ' files, README and LICENSE included');
+          "
+          rm pack.json
       - name: Upload coverage report
         if: matrix.node-version == 24
         uses: actions/upload-artifact@v7
