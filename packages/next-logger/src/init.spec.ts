@@ -1,117 +1,149 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConsolaInstance, LogObject } from "consola";
 
 /**
- * init() tests.
+ * init() / getLogger() / shutdown(): the runtime.
  *
- * `init` holds module-level state (`active`), so each test reloads the module
- * fresh via `vi.resetModules()` to start from a clean slate. We verify the
- * console-patching side effect by capturing the global `console` methods before
- * calling init, then asserting they were replaced.
+ * State is process-wide (globalThis), so every test ends with shutdown() and
+ * reloads the module to prove the state does not live in module scope.
  */
 
+const ENV_KEYS = [
+  "LOG_LEVEL",
+  "NEXT_PUBLIC_LOG_LEVEL",
+  "LOG_FORMAT",
+  "NEXT_PUBLIC_LOG_FORMAT",
+  "NEXT_LOGGER_CONFIG",
+  "LOG_METADATA",
+] as const;
+
 describe("init", () => {
-  const origEnv = { ...process.env };
-  const origConsole = {
-    log: console.log,
-    debug: console.debug,
-    info: console.info,
-    warn: console.warn,
-    error: console.error,
-  };
+  const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
+  const originalLog = console.log;
+  const originalStdoutWrite = process.stdout.write;
 
   beforeEach(() => {
     vi.resetModules();
-    delete process.env.LOG_LEVEL;
-    delete process.env.NEXT_PUBLIC_LOG_LEVEL;
-    delete process.env.NEXT_LOGGER_CONFIG;
+    for (const k of ENV_KEYS) delete process.env[k];
   });
 
-  afterEach(() => {
-    process.env = { ...origEnv };
-    console.log = origConsole.log;
-    console.debug = origConsole.debug;
-    console.info = origConsole.info;
-    console.warn = origConsole.warn;
-    console.error = origConsole.error;
-    // Drop the stream-capture singleton so the next test starts unhooked.
-    const g = globalThis as Record<string, unknown>;
-    const dispose = g["__nextLoggerStdoutCapture"] as (() => void) | undefined;
-    dispose?.();
+  afterEach(async () => {
+    const { shutdown } = await import("./init.js");
+    await shutdown();
+    for (const k of ENV_KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
   });
 
-  async function loadInit() {
-    return await import("./init.js");
+  /** Sends the logger's entries to an array instead of the terminal. */
+  function record(logger: unknown): LogObject[] {
+    const entries: LogObject[] = [];
+    (logger as ConsolaInstance).setReporters([{ log: (o) => void entries.push(o) }]);
+    return entries;
   }
 
-  it("builds and returns a consola instance", async () => {
-    const { init } = await loadInit();
-    const instance = init();
-    expect(instance).toBeDefined();
-    expect(typeof instance.info).toBe("function");
-    expect(typeof instance.error).toBe("function");
+  it("builds a consola instance from the defaults", async () => {
+    const { init } = await import("./init.js");
+    const logger = init();
+    expect(typeof (logger as ConsolaInstance).addReporter).toBe("function");
+    expect(logger.level).toBe(3);
   });
 
-  it("captures process output by default and leaves console native", async () => {
-    const { init } = await loadInit();
-    const originalLog = console.log;
-    const g = globalThis as Record<string, unknown>;
-
+  it("patches console and the output streams by default", async () => {
+    const { init } = await import("./init.js");
     init();
-
-    // The stream capture installed its single-instance hook...
-    expect(typeof g["__nextLoggerStdoutCapture"]).toBe("function");
-    // ...and the console patch stays on by default (level accuracy).
     expect(console.log).not.toBe(originalLog);
-
-    // The hook stays transparent: a written line still reaches the real
-    // stream (mirror contract) — wrap the REAL write underneath is not
-    // observable here, so assert the singleton + no throw on a write.
-    expect(() => process.stdout.write("init-capture-probe\n")).not.toThrow();
+    expect(process.stdout.write).not.toBe(originalStdoutWrite);
   });
 
-  it("skips patching console when console:false", async () => {
-    const { init } = await loadInit();
-    const original = console.log;
-
-    init({ console: false });
-
-    // console.log should remain the original — unpatched.
-    expect(console.log).toBe(original);
+  it("console:false and streams:false leave them alone", async () => {
+    const { init } = await import("./init.js");
+    init({ console: false, streams: false });
+    expect(console.log).toBe(originalLog);
+    expect(process.stdout.write).toBe(originalStdoutWrite);
   });
 
-  it("getLogger() returns the instance built by init()", async () => {
-    const { init, getLogger } = await loadInit();
-    const instance = init();
-    expect(getLogger()).toBe(instance);
+  it("routes console.* through the logger with the console tag", async () => {
+    const { init } = await import("./init.js");
+    const entries = record(init({ streams: false }));
+    console.warn("careful", { id: 1 });
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ type: "warn", tag: "console", args: ["careful", { id: 1 }] });
   });
 
-  it("getLogger() throws before init() is called", async () => {
-    const { getLogger } = await loadInit();
-    expect(() => getLogger()).toThrow(
-      "@vsfedorenko/next-logger: call init() before getLogger().",
-    );
+  it("getLogger() returns the logger and throws before init()", async () => {
+    const { init, getLogger } = await import("./init.js");
+    expect(() => getLogger()).toThrow("@vsfedorenko/next-logger: call init() before getLogger().");
+    const logger = init();
+    expect(getLogger()).toBe(logger);
   });
 
-  it("double-init is safe and returns the same instance", async () => {
-    const { init } = await loadInit();
-    const first = init();
-    const second = init();
+  it("is idempotent across module reloads (HMR, Turbopack bundles)", async () => {
+    const first = (await import("./init.js")).init();
+    vi.resetModules();
+    const second = (await import("./init.js")).init();
     expect(second).toBe(first);
   });
 
-  it("console:false does not block getLogger()", async () => {
-    const { init, getLogger } = await loadInit();
-    const instance = init({ console: false });
-    expect(getLogger()).toBe(instance);
+  it("a second copy of the module does not stack a second console patch", async () => {
+    const { init } = await import("./init.js");
+    const entries = record(init({ streams: false }));
+    vi.resetModules();
+    (await import("./init.js")).init({ streams: false });
+    console.log("once");
+    expect(entries).toHaveLength(1);
   });
 
-  it("patched console methods do not throw on valid calls", async () => {
-    const { init } = await loadInit();
-    init();
-    expect(() => console.log("test")).not.toThrow();
-    expect(() => console.info("test")).not.toThrow();
-    expect(() => console.debug("test")).not.toThrow();
-    expect(() => console.warn("test")).not.toThrow();
-    expect(() => console.error("test")).not.toThrow();
+  it("attaches LOG_METADATA to routed entries", async () => {
+    process.env.LOG_METADATA = '{"service":"web","version":"1.2.3"}';
+    const { init } = await import("./init.js");
+    const entries = record(init({ streams: false }));
+    console.info("boot");
+    console.info("user", { id: 7 });
+    expect(entries[0]?.args).toEqual(["boot", { service: "web", version: "1.2.3" }]);
+    expect(entries[1]?.args).toEqual(["user", { service: "web", version: "1.2.3", id: 7 }]);
+  });
+
+  it("attaches the active request context to routed entries", async () => {
+    const { init } = await import("./init.js");
+    const { runWithLogContext } = await import("./features/request-scoped.js");
+    const { correlationMiddleware } = await import("./features/correlation.js");
+    const entries = record(init({ streams: false }));
+    runWithLogContext({ route: "/api/x" }, () => console.info("inside"));
+    console.info("outside");
+    const request = { headers: new Headers({ "X-Request-ID": "req-42" }) };
+    await correlationMiddleware()(request, async () => {
+      await Promise.resolve();
+      console.info("after await");
+    });
+    expect(entries[0]?.args).toEqual(["inside", { route: "/api/x" }]);
+    expect(entries[1]?.args).toEqual(["outside"]);
+    expect(entries[2]?.args).toEqual(["after await", { requestId: "req-42" }]);
+  });
+
+  it("getLogger() itself stays the plain backend instance", async () => {
+    process.env.LOG_METADATA = '{"service":"web"}';
+    const { init, getLogger } = await import("./init.js");
+    const entries = record(init({ streams: false }));
+    getLogger().info("direct");
+    expect(entries[0]?.args).toEqual(["direct"]);
+  });
+
+  it("shutdown() restores console and streams and allows a fresh init()", async () => {
+    const { init, shutdown } = await import("./init.js");
+    const first = init();
+    await shutdown();
+    expect(console.log).toBe(originalLog);
+    expect(process.stdout.write).toBe(originalStdoutWrite);
+    expect(init()).not.toBe(first);
+  });
+
+  it("reads the config injected by withLogger", async () => {
+    const { withLogger } = await import("./config/withLogger.js");
+    const config = withLogger({ consola: { level: 5 } })({}) as { env: Record<string, string> };
+    process.env.NEXT_LOGGER_CONFIG = config.env.NEXT_LOGGER_CONFIG;
+    const { init } = await import("./init.js");
+    expect(init({ console: false, streams: false }).level).toBe(5);
   });
 });

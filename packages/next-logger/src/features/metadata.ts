@@ -1,187 +1,66 @@
 /**
- * # Structured metadata
- *
- * Attach a fixed bag of structured fields to every log entry produced by a
- * logger, without threading them into every call site by hand. Mirrors the
- * ergonomics of pino's `logger.child()` / winston's `child()` while keeping
- * next-logger's backend-agnostic {@link Logger} surface.
- *
- * ## Usage
+ * Structured metadata: a fixed bag of fields attached to every entry a
+ * logger produces.
  *
  * ```ts
- * import { getLogger, withMetadata } from "@vsfedorenko/next-logger";
- *
- * const logger = withMetadata(getLogger(), { requestId: "abc", userId: 42 });
- * logger.info("processing");               // → info("processing", { requestId: "abc", userId: 42 })
- * logger.info("done", { ms: 12 });          // → info("done", { requestId: "abc", userId: 42, ms: 12 })
- * logger.withTag("db").info("query");       // child logger preserves the metadata
- * ```
- *
- * ## Environment-driven metadata
- *
- * {@link resolveMetadataFromEnv} reads the `LOG_METADATA` environment variable
- * (a JSON object) so deployment-wide metadata (service name, version, region)
- * can be applied at boot without touching application code:
- *
- * ```bash
- * LOG_METADATA='{"service":"api","version":"1.0"}' next start
- * ```
- *
- * ```ts
- * import { getLogger, withMetadata, resolveMetadataFromEnv } from "@vsfedorenko/next-logger";
- *
- * const logger = withMetadata(getLogger(), resolveMetadataFromEnv());
+ * const log = withMetadata(getLogger(), { service: "api", region: "eu" });
+ * log.info("boot");                 // → info("boot", { service, region })
+ * log.info("user", { id: 7 });      // → info("user", { service, region, id: 7 })
  * ```
  */
 
-import type { Logger } from "../core/backend.js";
-import { wrapLogMethods } from "../core/wrap-logger.js";
+import type { Logger } from "../core/logger.js";
+import { mapLogger } from "../core/logger.js";
+import { isPlainObject } from "../core/record.js";
 
 /**
- * Tests whether a value is a plain, mergeable object — i.e. a non-null object
- * that is not an array, Date, RegExp, Error, or class instance. We only want to
- * *merge* metadata into argument objects that look like structured fields, not
- * into things like `Error` instances (which should be preserved verbatim).
+ * Attaches `fields` to a log call's arguments: they are merged UNDER every
+ * plain-object argument (the call's own keys win), or appended as a new
+ * trailing object when the call has none. Returns `args` itself when
+ * `fields` is empty.
  */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null) return false;
-
-  // Arrays and class instances have a non-Object prototype — skip them so we
-  // never accidentally mutate an Error, Date, etc.
-  const proto = Object.getPrototypeOf(value);
-  if (proto === null) return true; // Object.create(null)
-  return proto === Object.prototype;
-}
-
-/**
- * Merges a fixed metadata bag into a single log call's arguments.
- *
- * Rules (applied to each argument, left to right):
- *
- * - **String / number / boolean** args are left in place; the metadata is
- *   appended as a trailing object argument (so the message stays readable and
- *   the metadata lands as structured fields).
- * - **Plain object** args have the metadata keys merged in (metadata wins on
- *   key collisions, so per-call fields can be overridden).
- * - **Other objects** (Error, Date, arrays, class instances) are forwarded
- *   verbatim, and the metadata is appended as a trailing object argument — the
- *   same as for primitives.
- *
- * The original arguments array is never mutated; a new array is returned.
- */
-function applyMetadata(
-  args: unknown[],
-  metadata: Record<string, unknown>,
-): unknown[] {
-  // Fast path: no metadata to apply.
-  const keys = Object.keys(metadata);
-  if (keys.length === 0) return args;
-
-  let mergedAnyObject = false;
-  const next = args.map((arg) => {
-    if (isPlainObject(arg)) {
-      mergedAnyObject = true;
-      // Per-call object keys override metadata keys on collision — spread the
-      // original arg AFTER the metadata so its own keys win.
-      return { ...metadata, ...arg };
-    }
-    return arg;
+export function attachFields(args: readonly unknown[], fields: Record<string, unknown>): unknown[] {
+  if (Object.keys(fields).length === 0) return args as unknown[];
+  let merged = false;
+  const out = args.map((arg) => {
+    if (!isPlainObject(arg)) return arg;
+    merged = true;
+    return { ...fields, ...arg };
   });
-
-  // If no plain object was found to merge into, append the metadata as a
-  // trailing object argument so the structured fields still reach the backend.
-  if (!mergedAnyObject) {
-    next.push({ ...metadata });
-  }
-
-  return next;
+  if (!merged) out.push({ ...fields });
+  return out;
 }
 
 /**
- * Wraps a {@link Logger} so every log call carries a fixed bag of structured
- * metadata.
- *
- * The returned logger satisfies the full {@link Logger} interface:
- *
- * - `level` is a live getter that reflects the underlying logger.
- * - Every log method (`trace` … `log`) forwards the call with metadata applied
- *   via {@link applyMetadata}.
- * - `withTag(tag)` returns a *child* logger (via the underlying logger's own
- *   `withTag`) that **preserves the metadata** — tagging does not drop it.
- *
- * Metadata keys from the fixed bag are merged into plain-object arguments and
- * appended as a trailing object argument otherwise (see {@link applyMetadata}).
- * Per-call object keys override metadata keys on collision.
- *
- * @example
- * ```ts
- * const logger = withMetadata(getLogger(), { requestId: "abc" });
- * logger.info("processing");          // info("processing", { requestId: "abc" })
- * logger.info("done", { ms: 12 });     // info("done", { requestId: "abc", ms: 12 })
- * logger.withTag("db").info("query");  // child logger keeps { requestId: "abc" }
- * ```
+ * Returns a logger that attaches `metadata` to every entry (see
+ * {@link attachFields}). Children created with `withTag` keep it. The
+ * metadata object is copied, so later changes to it have no effect.
  */
-export function withMetadata(
-  logger: Logger,
-  metadata: Record<string, unknown>,
-): Logger {
-  return {
-    get level() {
-      return logger.level;
-    },
-    withTag(tag: string): Logger {
-      // Delegate tagging to the underlying logger, then re-wrap the child so
-      // the metadata follows into the tagged scope.
-      return withMetadata(logger.withTag(tag), metadata);
-    },
-    ...wrapLogMethods(logger, (_method, call) =>
-      (...args: unknown[]): void => call(...applyMetadata(args, metadata)),
-    ),
-  };
+export function withMetadata(logger: Logger, metadata: Record<string, unknown>): Logger {
+  const fields = { ...metadata };
+  return mapLogger(
+    logger,
+    (_method, args, forward) => forward(attachFields(args, fields)),
+    (child) => withMetadata(child, fields),
+  );
 }
 
-/**
- * The environment variable consulted by {@link resolveMetadataFromEnv}.
- */
+/** The env var read by {@link resolveMetadataFromEnv}. */
 export const METADATA_ENV_VAR = "LOG_METADATA";
 
 /**
- * Resolves a structured-metadata bag from the `LOG_METADATA` environment
- * variable.
- *
- * The variable must hold a JSON-encoded object, e.g.
- * `LOG_METADATA='{"service":"api","version":"1.0"}'`.
- *
- * Returns an empty object (`{}`) when:
- * - the variable is absent or empty, or
- * - it does not parse as JSON, or
- * - it parses but is not a plain object (arrays / primitives are rejected).
- *
- * A parse failure is **non-fatal**: the function logs nothing and returns `{}`,
- * so a malformed `LOG_METADATA` never crashes boot — you simply get no
- * env-driven metadata.
- *
- * @example
- * ```bash
- * LOG_METADATA='{"service":"api","version":"1.0"}' next start
- * ```
- *
- * ```ts
- * const md = resolveMetadataFromEnv(); // { service: "api", version: "1.0" }
- * const logger = withMetadata(getLogger(), md);
- * ```
+ * Reads deployment-wide metadata from `LOG_METADATA` (a JSON object, e.g.
+ * `{"service":"api","version":"1.4.0"}`). `init()` attaches it to everything
+ * routed from `console.*` and the output streams. Missing, empty, malformed
+ * or non-object values yield `{}` — never a boot failure.
  */
 export function resolveMetadataFromEnv(): Record<string, unknown> {
-  const raw = process.env[METADATA_ENV_VAR];
+  const raw = process.env.LOG_METADATA;
   if (raw == null || raw.trim() === "") return {};
-
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
+    return isPlainObject(parsed) ? parsed : {};
   } catch {
     return {};
   }
-
-  if (!isPlainObject(parsed)) return {};
-  return parsed as Record<string, unknown>;
 }

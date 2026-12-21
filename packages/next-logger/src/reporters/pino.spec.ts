@@ -120,7 +120,7 @@ describe("logObjectToPinoContext — tag", () => {
 
   it("falls back to empty string when tag is absent", () => {
     const log = makeLog(3, ["msg"]);
-    log.tag = undefined;
+    (log as { tag?: string }).tag = undefined;
     expect(logObjectToPinoContext(log).tag).toBe("");
   });
 });
@@ -232,6 +232,20 @@ describe("createPinoReporter", () => {
         expect.objectContaining({ tag: "app" }),
         "hello",
       );
+    });
+
+    it("builds one pino logger per reporter, each from its own options", async () => {
+      const factory = vi.fn(() => pinoMock);
+      vi.doMock("pino", () => ({ default: factory }));
+      vi.resetModules();
+      const { createPinoReporter: create } = await import("./pino.js");
+      const api = create({ options: { name: "api" } });
+      const jobs = create({ options: { name: "jobs" } });
+      api.log(makeLog(3, ["a"]), { options: {} } as never);
+      api.log(makeLog(3, ["b"]), { options: {} } as never);
+      jobs.log(makeLog(3, ["c"]), { options: {} } as never);
+      await vi.waitFor(() => expect(pinoMock.info).toHaveBeenCalledTimes(3));
+      expect(factory.mock.calls).toEqual([[{ name: "api" }], [{ name: "jobs" }]]);
     });
 
     it("does not throw when pino is unavailable", async () => {

@@ -373,3 +373,46 @@ describe("redaction — passes through to wrapped reporter", () => {
     expect(obj.email).toBe("[REDACTED]"); // 'email' is a default key
   });
 });
+
+describe("createRedactionReporter — 1.0 fixes", () => {
+  function run(args: unknown[], options: Partial<Parameters<typeof createRedactionReporter>[0]> = {}): LogObject {
+    const { reporter, calls } = captureReporter();
+    createRedactionReporter({ reporter, ...options }).log(makeLog(args), { options: {} } as never);
+    return forwarded(calls);
+  }
+
+  it("scrubs secrets from an error's stack, not just its message", () => {
+    const err = new Error("login failed for alice@example.com");
+    const out = run([err]).args[0] as Error;
+    expect(out).toBeInstanceOf(Error);
+    expect(out.message).toBe("login failed for [REDACTED]");
+    expect(out.stack).not.toContain("alice@example.com");
+    expect(err.message).toContain("alice@example.com"); // original untouched
+  });
+
+  it("replaces every match of a non-global user regex", () => {
+    const out = run(["id-1 and id-2"], { patterns: [/id-\d/] });
+    expect(out.args[0]).toBe("[REDACTED] and [REDACTED]");
+  });
+
+  it("keeps an error's own fields, redacting sensitive keys", () => {
+    const err = Object.assign(new Error("x"), { code: "E_AUTH", token: "abc" });
+    const out = run([err]).args[0] as Error & Record<string, unknown>;
+    expect(out.code).toBe("E_AUTH");
+    expect(out.token).toBe("[REDACTED]");
+  });
+
+  it("redacts inside Map and Set values", () => {
+    const out = run([new Map([["password", "hunter2"], ["user", "bob@example.com"]])]).args[0] as Map<
+      string,
+      unknown
+    >;
+    expect(out.get("password")).toBe("[REDACTED]");
+    expect(out.get("user")).toBe("[REDACTED]");
+  });
+
+  it("leaves dates intact", () => {
+    const date = new Date("2026-01-01T00:00:00Z");
+    expect(run([{ when: date }]).args[0]).toEqual({ when: date });
+  });
+});

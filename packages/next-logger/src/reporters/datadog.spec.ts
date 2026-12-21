@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDatadogLogsReporter, logObjectToDatadogEntry } from "./datadog.js";
+import { resetInternalWarnings } from "../core/internal.js";
 import type { LogObject } from "consola/core";
 
 /**
@@ -69,6 +70,7 @@ describe("createDatadogLogsReporter (network-stubbed)", () => {
     fetchMock = vi.fn(async () => new Response("{}", { status: 202 }));
     vi.stubGlobal("fetch", fetchMock);
     vi.useFakeTimers();
+    resetInternalWarnings();
     process.env.DATADOG_API_KEY = "test-key";
   });
 
@@ -80,7 +82,7 @@ describe("createDatadogLogsReporter (network-stubbed)", () => {
 
   it("no API key → warns once and becomes a no-op (no fetch)", () => {
     delete process.env.DATADOG_API_KEY;
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const reporter = createDatadogLogsReporter({ intakeUrl: "http://x" });
     reporter.log(logObj({}));
     reporter.log(logObj({}));
@@ -137,7 +139,7 @@ describe("createDatadogLogsReporter (network-stubbed)", () => {
 
   it("HTTP failure does not throw from log()", async () => {
     fetchMock.mockRejectedValueOnce(new Error("network down"));
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const reporter = createDatadogLogsReporter({
       intakeUrl: "http://intake.test",
       batchSize: 1,
@@ -167,7 +169,7 @@ describe("createDatadogLogsReporter (network-stubbed)", () => {
 
   it("flush() on the no-key reporter is a safe no-op", () => {
     delete process.env.DATADOG_API_KEY;
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const warn = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const reporter = createDatadogLogsReporter({ intakeUrl: "http://x" });
     expect(() => reporter.flush()).not.toThrow();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -182,5 +184,38 @@ describe("createDatadogLogsReporter (network-stubbed)", () => {
     reporter.log(logObj({ message: "x" }));
     const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://http-intake.logs.datadoghq.eu/api/v2/logs");
+  });
+
+  it("reports a non-2xx response (e.g. a bad API key) instead of treating it as sent", async () => {
+    fetchMock.mockResolvedValueOnce(new Response("forbidden", { status: 403 }));
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const reporter = createDatadogLogsReporter({ intakeUrl: "http://intake.test", batchSize: 1 });
+    reporter.log(logObj({ message: "x" }));
+    await reporter.flush();
+    expect(String(stderr.mock.calls[0]?.[0])).toMatch(/dropped a batch of 1 entries \(HTTP 403\)/);
+    stderr.mockRestore();
+  });
+
+  it("flush() resolves only after the request in flight settles", async () => {
+    let release!: () => void;
+    fetchMock.mockImplementationOnce(
+      () => new Promise<Response>((resolve) => (release = () => resolve(new Response("{}")))),
+    );
+    const reporter = createDatadogLogsReporter({ intakeUrl: "http://intake.test", batchSize: 100 });
+    reporter.log(logObj({ message: "x" }));
+    let done = false;
+    const flushed = reporter.flush().then(() => (done = true));
+    await Promise.resolve();
+    expect(done).toBe(false);
+    release();
+    await flushed;
+    expect(done).toBe(true);
+  });
+
+  it("carries the timestamp and the tag", () => {
+    const date = new Date("2026-01-02T03:04:05.000Z");
+    const entry = logObjectToDatadogEntry(logObj({ date, tag: "next.js" }));
+    expect(entry.date).toBe("2026-01-02T03:04:05.000Z");
+    expect(entry.logger).toEqual({ name: "next.js" });
   });
 });

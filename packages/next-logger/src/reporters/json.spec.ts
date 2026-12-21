@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import consolaBase from "consola";
 import { createJsonReporter } from "./json.js";
 
@@ -138,5 +138,60 @@ describe("reporters/json", () => {
     c.info("");
     const parsed = JSON.parse(output[0]!);
     expect(parsed.msg).toBe("");
+  });
+});
+
+describe("reporters/json — 1.0 message rules", () => {
+  function lines(fn: (c: ReturnType<typeof consolaBase.create>) => void): Record<string, unknown>[] {
+    const out: string[] = [];
+    const c = consolaBase.create({ level: 5 });
+    c.setReporters([createJsonReporter({ write: (s: string) => out.push(s) })]);
+    fn(c);
+    return out.map((l) => JSON.parse(l) as Record<string, unknown>);
+  }
+
+  it("keeps strings that come after an object (0.9 dropped them)", () => {
+    const [entry] = lines((c) => c.info("user", { id: 7 }, "signed in"));
+    expect(entry).toMatchObject({ msg: "user signed in", args: [{ id: 7 }] });
+  });
+
+  it("puts numbers and booleans in the message, like console.log", () => {
+    const [entry] = lines((c) => c.info("count", 5, true));
+    expect(entry).toMatchObject({ msg: "count 5 true" });
+    expect(entry).not.toHaveProperty("args");
+  });
+
+  it("applies printf placeholders", () => {
+    const [entry] = lines((c) => c.info("%s took %dms", "build", 12));
+    expect(entry?.msg).toBe("build took 12ms");
+  });
+
+  it("emits the consola type next to the level", () => {
+    const [entry] = lines((c) => c.success("deployed"));
+    expect(entry).toMatchObject({ level: "info", type: "success" });
+  });
+
+  it("serialises an error's cause chain and own fields", () => {
+    const err = Object.assign(new Error("outer", { cause: new Error("inner") }), { code: "E1" });
+    const [entry] = lines((c) => c.error("failed:", err));
+    expect(entry?.msg).toBe("failed: outer");
+    expect((entry?.args as Record<string, unknown>[])[0]).toMatchObject({
+      message: "outer",
+      code: "E1",
+      cause: { message: "inner" },
+    });
+  });
+
+  it("writes errors and warnings to stderr, the rest to stdout", () => {
+    const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const err = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const c = consolaBase.create({ level: 5 });
+    c.setReporters([createJsonReporter()]);
+    c.info("to stdout");
+    c.warn("to stderr");
+    expect(out).toHaveBeenCalledTimes(1);
+    expect(err).toHaveBeenCalledTimes(1);
+    out.mockRestore();
+    err.mockRestore();
   });
 });

@@ -130,3 +130,29 @@ describe("withLogger", () => {
     expect(parsed.reporters).toEqual(["json", { name: "json" }]);
   });
 });
+
+describe("withLogger — 1.0", () => {
+  it("wraps an async config function and keeps its result", async () => {
+    const wrapped = withLogger({ consola: { level: 4 } })(
+      async (phase: string) => ({ env: { PHASE: phase } as Record<string, string>, reactStrictMode: true }),
+    );
+    const config = await wrapped("phase-production-build", { defaultConfig: {} as never });
+    expect(config).toMatchObject({ reactStrictMode: true, env: { PHASE: "phase-production-build" } });
+    expect(JSON.parse(config.env![CONFIG_ENV_VAR]!)).toEqual({ consola: { level: 4 } });
+  });
+
+  it("rejects options JSON can't carry instead of dropping them silently", () => {
+    expect(() =>
+      withLogger({ reporters: [() => ({})] as never }),
+    ).toThrow(/options\.reporters\[0\] is not serialisable \(a function\)/);
+    expect(() =>
+      withLogger({ backendOptions: { stream: new (class Stream {})() } }),
+    ).toThrow(/options\.backendOptions\.stream is not serialisable \(an instance of Stream\)/);
+  });
+
+  it("does not mutate the config it wraps", () => {
+    const original = { env: { A: "1" } };
+    withLogger()(original);
+    expect(original).toEqual({ env: { A: "1" } });
+  });
+});

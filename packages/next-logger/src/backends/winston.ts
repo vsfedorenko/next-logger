@@ -1,39 +1,37 @@
 /**
- * Built-in winston backend adapter.
+ * The winston backend: logs through a winston logger.
  *
- * Registers the `"winston"` backend via {@link defineBackend}. The adapter
- * lazily requires `winston`, creates a logger via `winston.createLogger`, and
- * wraps it in a Logger-compatible adapter that maps consola's numeric levels
- * (0–5) onto winston's level methods.
+ * Importing this module registers the backend as `"winston"`:
  *
- * `winston` is an **optional** peer dependency — the lazy require happens only
- * when this backend is actually used. If winston is not installed, the adapter
- * throws a clear error.
+ * ```ts
+ * // instrumentation.ts
+ * import winston from "winston";
+ * import "@vsfedorenko/next-logger/backends/winston";
+ * winston.loggers.add("app", { transports: [new winston.transports.Console()] });
+ * ```
+ * ```ts
+ * // next.config.ts
+ * withLogger({ backend: "winston", backendOptions: { logger: "app" } })
+ * ```
  *
- * ## Level mapping
+ * The winston logger is resolved from `backendOptions`, in order:
  *
- * | Consola level           | Winston method |
- * |-------------------------|----------------|
- * | `error` / `fatal` (0)   | `error`        |
- * | `warn` (1)              | `warn`         |
- * | `log` (2)               | `info`         |
- * | `info` / `success` (3)  | `info`         |
- * | `debug` (4)             | `debug`        |
- * | `trace` / `verbose` (5) | `verbose`      |
+ * 1. `logger: "<id>"` — a logger from `winston.loggers` (the usual way, since
+ *    transports and formats are live objects that JSON config can't carry);
+ * 2. any of `transports` / `format` / `silent` — `winston.createLogger(options)`;
+ * 3. otherwise the container's `"default"` logger, or the default logger set
+ *    up with `winston.configure()`.
+ *
+ * `backendOptions.level` (a winston level name) overrides the logger's level.
  */
 
-import { defineBackend, type Logger } from "../core/backend.js";
-import { LOG_METHODS, type LogMethodName } from "../core/wrap-logger.js";
+import { defineBackend, hasBackend, type BackendAdapter, type Logger } from "../core/backend.js";
+import { LOG_METHODS, type LogMethodName } from "../core/logger.js";
 import { requirePeerSync } from "./peer-require.js";
 
-/**
- * Winston level method names, in consola's ascending severity order.
- */
 type WinstonLevel = "error" | "warn" | "info" | "debug" | "verbose";
 
-/**
- * A winston logger instance — the subset of level methods this adapter calls.
- */
+/** The subset of a winston logger this adapter uses. */
 interface WinstonLogger {
   level: string;
   error(...args: unknown[]): void;
@@ -44,56 +42,13 @@ interface WinstonLogger {
   child(options: Record<string, unknown>): WinstonLogger;
 }
 
-/**
- * The `winston.createLogger` factory plus the loggers container.
- */
-interface WinstonFactory {
+interface WinstonModule {
   createLogger(options?: Record<string, unknown>): WinstonLogger;
-  /** `winston.loggers` — the container of named loggers. */
-  loggers?: {
-    get?(id: string): WinstonLogger | undefined;
-  };
+  loggers?: { get?(id: string): WinstonLogger | undefined; has?(id: string): boolean };
+  log?: unknown;
 }
 
-/**
- * Extract a usable default logger instance from the winston module namespace.
- *
- * `require("winston")` exposes the default logger as `log` — a callable proxy
- * WITHOUT level-method properties (winston ≥3.17 laziness). The real instance
- * lives in the container under the id `"default"`. Falls back to the `log`
- * callable (older winston shapes expose methods directly) before giving up.
- */
-function resolveDefaultLogger(
-  winston: WinstonFactory & { log?: unknown },
-): WinstonLogger | null {
-  const containerLogger = winston.loggers?.get?.("default");
-  if (
-    containerLogger &&
-    typeof (containerLogger as unknown as Record<string, unknown>).info ===
-      "function"
-  ) {
-    return containerLogger;
-  }
-
-  const callable = winston.log;
-  if (
-    callable &&
-    typeof (callable as Record<string, unknown>).info === "function"
-  ) {
-    return callable as unknown as WinstonLogger;
-  }
-
-  return null;
-}
-
-/**
- * {@link Logger} method → winston level method.
- *
- * Equivalent to indexing {@link LEVEL_MAP} with each method's consola level
- * (trace=5, debug=4, info=3, warn=1, error/fatal=0, log=2), spelled out
- * directly for readability.
- */
-const METHOD_MAP: Readonly<Record<LogMethodName, WinstonLevel>> = {
+const METHOD_TO_WINSTON: Readonly<Record<LogMethodName, WinstonLevel>> = {
   trace: "verbose",
   debug: "debug",
   info: "info",
@@ -103,122 +58,106 @@ const METHOD_MAP: Readonly<Record<LogMethodName, WinstonLevel>> = {
   log: "info",
 };
 
-/**
- * Wraps a winston logger instance in a {@link Logger}-compatible adapter.
- *
- * - `level` is exposed as the numeric consola level (0–5), reverse-mapped from
- *   winston's current level label.
- * - Each `Logger` method maps to the corresponding winston level method.
- * - `withTag(tag)` returns a child logger via `winston.child({ tag })`.
- */
-export function wrapWinston(winston: WinstonLogger): Logger {
-  const methods = {} as Record<LogMethodName, (...args: unknown[]) => void>;
-  for (const method of LOG_METHODS) {
-    // Invoke as a method on the instance — the level methods may read state
-    // off `this`; a detached reference loses it.
-    const winstonLevel = METHOD_MAP[method];
-    methods[method] = (...args: unknown[]): void => {
-      winston[winstonLevel](...args);
-    };
-  }
+const WINSTON_TO_LEVEL: Readonly<Record<string, number>> = {
+  error: 0,
+  warn: 1,
+  info: 3,
+  http: 3,
+  debug: 4,
+  verbose: 5,
+  silly: 5,
+};
 
-  return {
+/** Maps a winston level label to consola's numeric level (unknown → 3). */
+export function winstonLabelToConsola(label: string): number {
+  return WINSTON_TO_LEVEL[label] ?? 3;
+}
+
+/** Adapts a winston logger to the {@link Logger} interface. */
+export function wrapWinston(winston: WinstonLogger): Logger {
+  const logger = {
     get level(): number {
       return winstonLabelToConsola(winston.level);
     },
-    ...methods,
     withTag(tag: string): Logger {
       return wrapWinston(winston.child({ tag }));
     },
-  };
+  } as Logger;
+  for (const method of LOG_METHODS) {
+    const level = METHOD_TO_WINSTON[method];
+    (logger as unknown as Record<LogMethodName, (...args: unknown[]) => void>)[method] = (
+      ...args: unknown[]
+    ): void => {
+      winston[level](...args);
+    };
+  }
+  return logger;
 }
 
-/** Reverse-map a winston level label to a consola numeric level (0–5). */
-export function winstonLabelToConsola(label: string): number {
-  switch (label) {
-    case "error":
-      return 0;
-    case "warn":
-      return 1;
-    case "info":
-      return 3;
-    case "debug":
-      return 4;
-    case "verbose":
-      return 5;
-    default:
-      return 3;
-  }
+function isWinstonLogger(value: unknown): value is WinstonLogger {
+  return (
+    (typeof value === "object" || typeof value === "function") &&
+    value !== null &&
+    typeof (value as Record<string, unknown>).info === "function"
+  );
 }
 
 /**
- * Build the winston backend adapter factory.
- *
- * Lazily requires `winston` on first call. Throws a clear error when winston
- * is not installed.
- *
- * Options are JSON-serialisable (they cross the build→runtime boundary via an
- * env var), so transport objects cannot be passed through. Resolution order:
- *
- * 1. `options.logger` (string) — id of a logger from the winston **container**
- *    (`winston.loggers`). The application creates it once at startup with
- *    real transports: `winston.loggers.add("app", { transports: [...] })`,
- *    then selects it via `backendOptions: { logger: "app" }`. `options.level`
- *    still overrides the level.
- * 2. Transport config present (`transports`/`format`/`silent` keys) —
- *    `winston.createLogger(options)` directly (for programmatic use).
- * 3. Otherwise — the container's `"default"` logger, or the module-level
- *    `winston.log` proxy, so `winston.configure()` before `init()` works.
+ * `winston.loggers.get(id)` CREATES a bare logger for an unknown id, so ask
+ * `has(id)` first (when the container has it) to tell "missing" from "found".
  */
-export function createWinstonBackend(): (
-  options: Record<string, unknown>,
-) => Logger {
-  return (options: Record<string, unknown>): Logger => {
-    const winston = requirePeerSync("winston", "winston", () => require("winston") as WinstonFactory);
+function containerLogger(winston: WinstonModule, id: string): WinstonLogger | undefined {
+  const container = winston.loggers;
+  if (!container?.get) return undefined;
+  if (container.has && !container.has(id)) return undefined;
+  return container.get(id);
+}
 
-    let instance: WinstonLogger;
-    if (typeof options.logger === "string") {
-      const containerLogger = winston.loggers?.get?.(options.logger);
-      if (!containerLogger) {
-        throw new Error(
-          `@vsfedorenko/next-logger: backend "winston" option logger="${options.logger}" ` +
-            "does not exist in winston.loggers. Create it before init(): " +
-            `winston.loggers.add("${options.logger}", { transports: [...] }).`,
-        );
-      }
-      instance = containerLogger;
-    } else if (
-      "transports" in options ||
-      "format" in options ||
-      "silent" in options
-    ) {
-      instance = winston.createLogger(options);
-    } else {
-      const defaultLogger = resolveDefaultLogger(winston);
-      if (!defaultLogger) {
-        throw new Error(
-          '@vsfedorenko/next-logger: backend "winston" could not resolve a ' +
-            "winston logger. Pass backendOptions.logger (a winston.loggers id), " +
-            "or create the container logger / winston.configure() before init().",
-        );
-      }
-      instance = defaultLogger;
+function resolveLogger(winston: WinstonModule, options: Record<string, unknown>): WinstonLogger {
+  if (typeof options.logger === "string") {
+    const id = options.logger;
+    const found = containerLogger(winston, id);
+    if (!isWinstonLogger(found)) {
+      throw new Error(
+        `@vsfedorenko/next-logger: backend "winston" option logger="${id}" ` +
+          "does not exist in winston.loggers. Create it before init(): " +
+          `winston.loggers.add("${id}", { transports: [...] }).`,
+      );
     }
-    if (typeof options.level === "string") {
-      instance.level = options.level;
-    }
+    return found;
+  }
+  if ("transports" in options || "format" in options || "silent" in options) {
+    return winston.createLogger(options);
+  }
+  const fallback = [containerLogger(winston, "default"), winston.log].find(isWinstonLogger);
+  if (!fallback) {
+    throw new Error(
+      '@vsfedorenko/next-logger: backend "winston" could not resolve a ' +
+        "winston logger. Pass backendOptions.logger (a winston.loggers id), " +
+        "or create the container logger / winston.configure() before init().",
+    );
+  }
+  return fallback;
+}
+
+/**
+ * Returns the winston {@link BackendAdapter}. `load` replaces the
+ * `require("winston")` (tests, bundlers that need an explicit import).
+ */
+export function createWinstonBackend(
+  load: () => unknown = () => require("winston"),
+): BackendAdapter {
+  return (options) => {
+    const winston = requirePeerSync("winston", "winston", () => load() as WinstonModule);
+    const instance = resolveLogger(winston, options);
+    if (typeof options.level === "string") instance.level = options.level;
     return wrapWinston(instance);
   };
 }
 
-/** Register the winston backend under the name `"winston"`. Idempotent. */
+/** Registers the winston backend as `"winston"`. Safe to call repeatedly. */
 export function registerWinstonBackend(): void {
-  // The factory itself is lazy — winston is only loaded when the backend is
-  // actually selected. This prevents Turbopack from failing at build time when
-  // winston is not installed (it tries to bundle all reachable require()
-  // calls).
   defineBackend("winston", createWinstonBackend());
 }
 
-// Auto-register on module load — the factory closure captures nothing eagerly.
-registerWinstonBackend();
+if (!hasBackend("winston")) registerWinstonBackend();

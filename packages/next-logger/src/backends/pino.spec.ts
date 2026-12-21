@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   createPinoBackend,
   registerPinoBackend,
@@ -6,7 +6,6 @@ import {
   pinoLabelToConsola,
 } from "./pino.js";
 import { getBackend, hasBackend } from "../core/backend.js";
-import type { Logger } from "../core/backend.js";
 
 /**
  * Pino backend adapter tests.
@@ -183,11 +182,36 @@ describe("wrapPino", () => {
     expect(calls[0].msg).toBe("hello world");
   });
 
-  it("serialises object args via JSON.stringify", () => {
+  it("merges plain-object args into pino's merging object (not the message)", () => {
+    const seen: Array<[Record<string, unknown>, string | undefined]> = [];
+    const { pino } = makeMockPino();
+    pino.info = (obj, msg) => void seen.push([obj, msg]);
+    wrapPino(pino).info("user signed in", { userId: 7 }, { plan: "pro" });
+    expect(seen).toEqual([[{ userId: 7, plan: "pro" }, "user signed in"]]);
+  });
+
+  it("passes the first Error as `err` (pino's error serializer) and keeps its message", () => {
+    const seen: Array<[Record<string, unknown>, string | undefined]> = [];
+    const { pino } = makeMockPino();
+    pino.error = (obj, msg) => void seen.push([obj, msg]);
+    const err = new Error("boom");
+    wrapPino(pino).error("request failed:", err);
+    expect(seen[0]?.[0].err).toBe(err);
+    expect(seen[0]?.[1]).toBe("request failed: boom");
+  });
+
+  it("keeps non-plain values (arrays, class instances) under `args`", () => {
+    const seen: Array<Record<string, unknown>> = [];
+    const { pino } = makeMockPino();
+    pino.info = (obj) => void seen.push(obj);
+    wrapPino(pino).info("batch", [1, 2], new Map());
+    expect(seen[0]?.args).toEqual([[1, 2], new Map()]);
+  });
+
+  it("applies printf placeholders to the message", () => {
     const { pino, calls } = makeMockPino();
-    const logger = wrapPino(pino);
-    logger.info({ key: "value" });
-    expect(calls[0].msg).toBe(JSON.stringify({ key: "value" }));
+    wrapPino(pino).info("%s took %dms", "build", 12);
+    expect(calls[0].msg).toBe("build took 12ms");
   });
 
   it("serialises Error args as message", () => {
@@ -240,5 +264,18 @@ describe("registerPinoBackend", () => {
     registerPinoBackend();
     registerPinoBackend();
     expect(hasBackend("pino")).toBe(true);
+  });
+});
+
+describe("createPinoBackend — injected pino", () => {
+  it("builds pino from backendOptions (CommonJS or ESM default export)", () => {
+    const seen: unknown[] = [];
+    const factory = (options?: Record<string, unknown>) => {
+      seen.push(options);
+      return makeMockPino("debug").pino;
+    };
+    expect(createPinoBackend(() => factory)({ name: "api" }).level).toBe(4);
+    expect(createPinoBackend(() => ({ default: factory }))({ name: "jobs" }).level).toBe(4);
+    expect(seen).toEqual([{ name: "api" }, { name: "jobs" }]);
   });
 });

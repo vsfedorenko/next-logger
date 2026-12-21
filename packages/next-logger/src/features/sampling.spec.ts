@@ -195,24 +195,35 @@ describe("sampleLogger", () => {
     expect(calls.info[1]).toEqual(["b"]);
   });
 
-  it("drops every call when rate = 0", () => {
+  it("drops every non-error call when rate = 0, but never errors", () => {
     const { logger, calls } = makeFakeLogger();
     const sampled = sampleLogger(logger, 0);
     sampled.info("a");
     sampled.error("boom");
+    sampled.fatal("down");
     sampled.debug("d");
     expect(calls.info).toHaveLength(0);
-    expect(calls.error).toHaveLength(0);
     expect(calls.debug).toHaveLength(0);
+    expect(calls.error).toHaveLength(1);
+    expect(calls.fatal).toHaveLength(1);
   });
 
-  it("samples each method independently at rate = 0.5", () => {
+  it("samples errors too when `always` is empty", () => {
     const { logger, calls } = makeFakeLogger();
-    const sampled = sampleLogger(logger, 0.5);
+    const sampled = sampleLogger(logger, 0.5, { always: [] });
     for (let i = 0; i < 100; i++) sampled.info("x");
     for (let i = 0; i < 100; i++) sampled.error("y");
     expect(calls.info).toHaveLength(50);
     expect(calls.error).toHaveLength(50);
+  });
+
+  it("honours a custom `always` list", () => {
+    const { logger, calls } = makeFakeLogger();
+    const sampled = sampleLogger(logger, 0, { always: ["warn"] });
+    sampled.warn("kept");
+    sampled.error("dropped");
+    expect(calls.warn).toHaveLength(1);
+    expect(calls.error).toHaveLength(0);
   });
 
   it("spreads samples across log calls (rate = 0.5)", () => {
@@ -283,23 +294,23 @@ describe("sampleLogger", () => {
       };
       const base = {
         level: 3,
-        info: (...a: unknown[]) => {},
-        debug: (...a: unknown[]) => {},
-        trace: (...a: unknown[]) => {},
-        warn: (...a: unknown[]) => {},
-        error: (...a: unknown[]) => {},
-        fatal: (...a: unknown[]) => {},
-        log: (...a: unknown[]) => {},
+        info: () => {},
+        debug: () => {},
+        trace: () => {},
+        warn: () => {},
+        error: () => {},
+        fatal: () => {},
+        log: () => {},
         withTag: vi.fn(() => {
           const child = {
             level: 3,
-            trace: (...a: unknown[]) => {},
-            debug: (...a: unknown[]) => {},
+            trace: () => {},
+            debug: () => {},
             info: (...a: unknown[]) => infoCalls.push(a),
-            warn: (...a: unknown[]) => {},
-            error: (...a: unknown[]) => {},
-            fatal: (...a: unknown[]) => {},
-            log: (...a: unknown[]) => {},
+            warn: () => {},
+            error: () => {},
+            fatal: () => {},
+            log: () => {},
             withTag: vi.fn(),
           };
           tagged.logger = child;

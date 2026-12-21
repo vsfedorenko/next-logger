@@ -1,46 +1,39 @@
 /**
- * Built-in consola backend adapter.
- *
- * Registers the `"consola"` backend via {@link defineBackend}. The adapter
- * takes consola options, creates a `ConsolaInstance` via `createConsola()`.
- * `ConsolaInstance` satisfies the {@link Logger} interface natively.
- *
- * This is the default backend — what `buildLogger()` used to inline before the
- * backend-agnostic refactor. It preserves full backward compatibility.
+ * The consola backend — the default.
  */
 
-import consola from "consola";
-import { defineBackend, type Logger } from "../core/backend.js";
+import consola, { type ConsolaInstance, type ConsolaOptions } from "consola";
+import { defineBackend, hasBackend, type BackendAdapter, type Logger } from "../core/backend.js";
+import { resolveFormat } from "../core/env.js";
+import { guardedStream } from "../core/guard.js";
+import { mergeConsolaOptions } from "../core/defaults.js";
+import { createJsonReporter } from "../reporters/json.js";
 
 /**
- * Build a consola instance from options, returning it as a {@link Logger}.
- *
- * `ConsolaInstance` natively satisfies `Logger` (it has `level`, `trace`,
- * `debug`, `info`, `warn`, `error`, `fatal`, `log`, and `withTag`).
+ * Creates a consola instance from options merged over the library defaults
+ * (`LOG_LEVEL`, timestamps). With `LOG_FORMAT=json` the pretty reporter is
+ * swapped for the JSON reporter.
  */
-export function createConsolaBackend(): (
-  options: Record<string, unknown>,
-) => Logger {
-  return (options: Record<string, unknown>): Logger => {
-    // Derive from the package's default instance so the built-in reporters
-    // (Fancy in TTY, Basic in CI, Browser in the browser entry) carry over;
-    // `consola/core`'s createConsola would start from zero reporters.
-    const instance = consola.create(options);
-    // ConsolaInstance structurally satisfies Logger, but its withTag returns
-    // ConsolaInstance (a supertype of Logger) so the assignment is sound.
-    return instance as unknown as Logger;
-  };
+export function createConsolaLogger(options: Partial<ConsolaOptions> = {}): ConsolaInstance {
+  const instance = consola.create({
+    // Consola can write after the log call returns (throttled repeats);
+    // guarded streams keep that output out of the stream capture too.
+    stdout: guardedStream(process.stdout),
+    stderr: guardedStream(process.stderr),
+    ...mergeConsolaOptions(options),
+  });
+  if (resolveFormat() === "json") instance.setReporters([createJsonReporter()]);
+  return instance;
 }
 
-/**
- * Register the consola backend under the name `"consola"`.
- *
- * Idempotent — safe to call multiple times (re-registers the adapter).
- */
+/** Returns the consola {@link BackendAdapter} (what `defineBackend("consola")` registers). */
+export function createConsolaBackend(): BackendAdapter {
+  return (options) => createConsolaLogger(options as Partial<ConsolaOptions>) as unknown as Logger;
+}
+
+/** Registers the consola backend as `"consola"`. Safe to call repeatedly. */
 export function registerConsolaBackend(): void {
   defineBackend("consola", createConsolaBackend());
 }
 
-// Auto-register on module load so consumers get the default backend without an
-// explicit registration call (backward compatibility).
-registerConsolaBackend();
+if (!hasBackend("consola")) registerConsolaBackend();

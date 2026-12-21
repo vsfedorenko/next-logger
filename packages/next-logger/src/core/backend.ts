@@ -1,47 +1,23 @@
 /**
- * Core abstraction for @vsfedorenko/next-logger.
+ * Backend registry.
  *
- * A {@link Logger} is the minimal interface every logging backend must
- * implement. A {@link BackendAdapter} is a factory that creates a Logger from
- * serialisable options. Adapters register themselves by name so
- * {@link buildLogger} can pick them via config.
- *
- * Both `ConsolaInstance` and pino instances satisfy `Logger` natively or via
- * thin adapter wrappers.
+ * A {@link BackendAdapter} builds a {@link Logger} from serialisable options.
+ * Adapters register under a name (`defineBackend`) so the JSON config that
+ * crosses the build → runtime boundary can select one by name
+ * (`withLogger({ backend: "pino" })`).
  */
 
+import type { Logger } from "./logger.js";
 import { createRegistry } from "./registry.js";
 
-/**
- * The minimal interface every logging backend must implement.
- *
- * Designed to be structurally compatible with `ConsolaInstance` (consola
- * satisfies it natively) and adaptable for pino, winston, and others.
- */
-export interface Logger {
-  /** Numeric log level (0=error … 5=trace, consola convention). */
-  readonly level: number;
-  trace(...args: unknown[]): void;
-  debug(...args: unknown[]): void;
-  info(...args: unknown[]): void;
-  warn(...args: unknown[]): void;
-  error(...args: unknown[]): void;
-  fatal(...args: unknown[]): void;
-  log(...args: unknown[]): void;
-  /** Returns a child logger tagged with `tag`. */
-  withTag(tag: string): Logger;
-}
+export type { Logger } from "./logger.js";
 
 /**
- * A factory that creates a {@link Logger} from serialisable options.
- *
- * Backends register their adapter so {@link buildLogger} can construct a logger
- * by name at runtime — the options cross the build→runtime boundary as JSON,
- * so they must be plain-serialisable.
+ * A factory that creates a {@link Logger} from serialisable options. The
+ * options come from JSON config, so treat them as untrusted plain data.
  */
 export type BackendAdapter = (options: Record<string, unknown>) => Logger;
 
-/** Registry of named backend adapters. */
 const backends = createRegistry<BackendAdapter>({
   kind: "backend",
   paramLabel: "adapter",
@@ -53,35 +29,26 @@ const backends = createRegistry<BackendAdapter>({
 });
 
 /**
- * Register a named backend adapter.
- *
- * Calling `defineBackend` with an existing name replaces the prior adapter.
+ * Registers a backend adapter under `name`, replacing any previous one.
  *
  * @throws When `name` is not a non-empty string or `adapter` is not a
- * function — a wrong-shaped registration must fail at the registration site,
- * not later as a raw TypeError inside `init()`.
+ * function, so a wrong-shaped registration fails where it is made.
  */
 export function defineBackend(name: string, adapter: BackendAdapter): void {
   backends.define(name, adapter);
 }
 
-/**
- * Get a registered backend adapter, or throw with the available names listed.
- */
+/** Returns the adapter registered as `name`; throws listing the known names. */
 export function getBackend(name: string): BackendAdapter {
   return backends.get(name);
 }
 
-/** Check if a backend adapter is registered. */
+/** True when a backend is registered as `name`. */
 export function hasBackend(name: string): boolean {
   return backends.has(name);
 }
 
-/**
- * Removes a registered backend adapter (mainly for testing).
- *
- * Returns `true` when an adapter was removed.
- */
+/** Removes the backend registered as `name`; returns whether one existed. */
 export function removeBackend(name: string): boolean {
   return backends.remove(name);
 }

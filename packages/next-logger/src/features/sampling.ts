@@ -1,128 +1,66 @@
 /**
- * # Log sampling
+ * Log sampling: keep a fraction of a noisy logger's calls.
  *
- * Rate-limit noisy loggers by dropping a deterministic fraction of log calls.
- * Useful for high-volume loggers (request logs, hot-loop debug traces) where
- * you'd rather see a representative sample than pay the volume cost of every
- * single entry.
- *
- * ## Resolution
- *
- * The sample rate resolves from the `LOG_SAMPLE_RATE` environment variable
- * (a float between `0.0` and `1.0`). The default is `1.0` — log everything.
- *
- * ```bash
- * # Log ~10% of entries from a noisy logger.
- * LOG_SAMPLE_RATE=0.1 next dev
- * ```
- *
- * ## Deterministic vs random
- *
- * `createSamplingWrapper` uses a counter-based scheme when the rate is an
- * exact fraction (`1/n`). This keeps the effective ratio exact and makes tests
- * reproducible. When the rate is not a clean fraction, the wrapper still uses
- * the counter so the ratio stays as close to the target as possible.
+ * Sampling is deterministic (an evenly spaced counter, not `Math.random`), so
+ * a rate of `0.25` keeps exactly every fourth call.
  */
 
-import type { Logger } from "../core/backend.js";
-import { wrapLogMethods } from "../core/wrap-logger.js";
+import type { Logger } from "../core/logger.js";
+import { mapLogger } from "../core/logger.js";
 
-/** Default sample rate — log everything. */
+/** The rate used when `LOG_SAMPLE_RATE` is unset: keep everything. */
 export const DEFAULT_SAMPLE_RATE = 1.0;
 
 /**
- * Creates a sampling wrapper that calls `fn` for a deterministic fraction of
- * invocations.
- *
- * - `rate >= 1` — always calls `fn`.
- * - `rate <= 0` — never calls `fn`.
- * - otherwise — uses a monotonic counter so the effective ratio tracks `rate`
- *   as closely as possible (e.g. `rate = 0.1` calls `fn` once every 10 calls).
- *
- * The returned wrapper is stateful: the counter is shared across all calls to
- * the same wrapper instance. Each `createSamplingWrapper` call owns its own
- * counter.
- *
- * @example
- * ```ts
- * const sample = createSamplingWrapper(0.1); // keep 1 in 10
- * sample(() => logger.info("noisy line"));
- * ```
+ * Returns a gate that runs the callback for a `rate` fraction of calls
+ * (`rate` ≤ 0 or non-finite: never; ≥ 1: always).
  */
-export function createSamplingWrapper(
-  rate: number,
-): (fn: () => void) => void {
-  if (!Number.isFinite(rate) || rate <= 0) {
-    return () => {};
-  }
-  if (rate >= 1) {
-    return (fn) => fn();
-  }
-
-  let counter = 0;
-
-  return (fn: () => void) => {
-    counter += 1;
-    // Floor-difference keeps the long-run ratio at exactly ⌊N·rate⌋/N and
-    // spreads sampled calls as evenly as possible. Computed fresh from the
-    // integer counter each call (no running accumulator), so IEEE-754 rounding
-    // never drifts — the pattern is fully deterministic and reproducible.
-    const prev = Math.floor((counter - 1) * rate);
-    const curr = Math.floor(counter * rate);
-    if (curr > prev) {
-      fn();
-    }
+export function createSamplingWrapper(rate: number): (fn: () => void) => void {
+  if (!Number.isFinite(rate) || rate <= 0) return () => {};
+  if (rate >= 1) return (fn) => fn();
+  let count = 0;
+  return (fn) => {
+    count += 1;
+    if (Math.floor(count * rate) > Math.floor((count - 1) * rate)) fn();
   };
 }
 
 /**
- * Resolves the configured sample rate from the environment.
- *
- * Reads `LOG_SAMPLE_RATE` (a float between `0.0` and `1.0`). Falls back to
- * {@link DEFAULT_SAMPLE_RATE} (`1.0`) when the variable is absent, empty, or
- * outside the valid range.
- *
- * @returns A number in the closed interval `[0, 1]`.
+ * Reads `LOG_SAMPLE_RATE` (a number, clamped to `[0, 1]`); unset or invalid
+ * means {@link DEFAULT_SAMPLE_RATE}.
  */
 export function resolveSampleRate(): number {
   const raw = process.env.LOG_SAMPLE_RATE;
-  if (raw == null || raw === "") return DEFAULT_SAMPLE_RATE;
+  if (raw == null || raw.trim() === "") return DEFAULT_SAMPLE_RATE;
+  const rate = Number(raw);
+  if (!Number.isFinite(rate)) return DEFAULT_SAMPLE_RATE;
+  return Math.min(1, Math.max(0, rate));
+}
 
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed)) return DEFAULT_SAMPLE_RATE;
-
-  if (parsed < 0) return 0;
-  if (parsed > 1) return 1;
-  return parsed;
+/** Options for {@link sampleLogger}. */
+export interface SampleOptions {
+  /**
+   * Methods that are never sampled (default `["error", "fatal"]`): dropping
+   * errors to save volume is almost never what you want. Pass `[]` to sample
+   * every method.
+   */
+  readonly always?: readonly string[];
 }
 
 /**
- * Wraps a {@link Logger} so each log call is sampled at the given rate.
- *
- * Returns a new {@link Logger} that forwards a deterministic fraction of calls
- * to the underlying logger; the rest are dropped. `withTag` is preserved —
- * a child logger's calls are sampled independently (its own counter) using the
- * same rate, so tagging doesn't change the effective sample ratio.
- *
- * @example
- * ```ts
- * const noisy = sampleLogger(getLogger(), 0.1); // keep ~10%
- * noisy.info("request handled", { path: "/healthz" });
- * noisy.withTag("db").debug("query");            // still ~10%
- * ```
+ * Returns a logger that keeps a `rate` fraction of calls. Errors and fatals
+ * always pass (see {@link SampleOptions.always}). Each `withTag` child has
+ * its own counter.
  */
-export function sampleLogger(logger: Logger, rate: number): Logger {
-  const sample = createSamplingWrapper(rate);
-
-  return {
-    get level() {
-      return logger.level;
+export function sampleLogger(logger: Logger, rate: number, options: SampleOptions = {}): Logger {
+  const always = new Set(options.always ?? ["error", "fatal"]);
+  const gate = createSamplingWrapper(rate);
+  return mapLogger(
+    logger,
+    (method, args, forward) => {
+      if (always.has(method)) forward(args);
+      else gate(() => forward(args));
     },
-    withTag(tag: string): Logger {
-      return sampleLogger(logger.withTag(tag), rate);
-    },
-    ...wrapLogMethods(logger, (_method, call) =>
-      (...args: unknown[]): void => sample(() => call(...args)),
-    ),
-  };
+    (child) => sampleLogger(child, rate, options),
+  );
 }

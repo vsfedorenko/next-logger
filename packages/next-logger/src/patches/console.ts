@@ -1,55 +1,47 @@
 /**
- * Patches the global `console.*` methods so every call routes through the
- * logger — the single interception point that captures BOTH application
- * console output AND Next.js' internal logs (which `log.ts` funnels through
- * `console.*`).
+ * The console patch: routes `console.{log,info,debug,warn,error}` through the
+ * logger.
  *
- * Each call is classified via {@link isNextLog}: lines carrying one of Next's
- * marker symbols (`▲`/`✓`/`⚠`) are tagged `next.js`, everything else `console`.
- * This restores the source distinction without monkeypatching Next's module
- * (which Turbopack isolates into a separate bundle instance).
+ * Next.js' own logger writes through the same global `console`, so patching
+ * it captures Next.js output too — without touching Next.js internals, which
+ * Turbopack bundles out of reach anyway. A call whose first string looks like
+ * Next.js output is tagged `next.js`, everything else `console`.
  *
- * Call explicitly via {@link init} — not a side-effect module.
+ * Guarantees:
+ * - **No loops.** While the logger runs (see `core/guard`), console calls go
+ *   to the original `console`, so a reporter that prints via `console.*` works.
+ * - **Never lossy, never throwing.** If the logger throws, the call falls back
+ *   to the original method.
+ * - **Single instance.** Patching again (HMR, a second copy of the package)
+ *   first restores the originals, so patches never stack.
  */
 
-import type { Logger } from "../core/backend.js";
+import { globalSingleton } from "../core/global.js";
+import { inPipeline, runInPipeline } from "../core/guard.js";
+import type { Logger, LogMethodName } from "../core/logger.js";
 import type { LogFunction } from "../core/types.js";
 import { NEXT_TAG, isNextLog } from "./next.js";
-import { skipEmpty } from "./util.js";
+import { isEmptyMessage, skipEmpty } from "./util.js";
 
-/**
- * The console methods this patch overwrites.
- */
-export const CONSOLE_METHODS = [
-  "log",
-  "debug",
-  "info",
-  "warn",
-  "error",
-] as const;
+/** The console methods that are patched. */
+export const CONSOLE_METHODS = ["log", "debug", "info", "warn", "error"] as const;
 
-/** A console method name we patch. */
+/** A patched console method name. */
 export type ConsoleMethodName = (typeof CONSOLE_METHODS)[number];
 
-/** console method → logger method. `log`/`info` both map to logger `info`. */
-const LOGGER_METHOD: Readonly<Record<string, "error" | "warn" | "debug" | "info">> = {
-  error: "error",
-  warn: "warn",
-  debug: "debug",
+/** Console method → logger method (`log` maps to `info`). */
+const TO_LOGGER: Readonly<Record<ConsoleMethodName, LogMethodName>> = {
   log: "info",
   info: "info",
+  debug: "debug",
+  warn: "warn",
+  error: "error",
 };
 
 /**
- * Maps a console method name to the corresponding logger method bound to a
- * child logger tagged `tag`. Unknown method names fall back to `info`.
- * The result is wrapped in {@link skipEmpty}.
- *
- * Works with any {@link Logger} implementation via duck typing — the logger
- * only needs `info`, `warn`, `error`, `debug`, and `withTag`.
- *
- * Pure — exported so the routing can be unit-tested without touching the global
- * `console`.
+ * Returns a function that logs through `logger` tagged `tag`, at the level
+ * matching the console method (`log`/`info` → info; unknown → info), and
+ * drops empty calls.
  */
 export function routeConsoleMethod(
   method: ConsoleMethodName | string,
@@ -57,64 +49,69 @@ export function routeConsoleMethod(
   tag: string,
 ): LogFunction {
   const child = logger.withTag(tag);
-  const name = LOGGER_METHOD[method] ?? "info";
-  const fn = child[name].bind(child);
-  return skipEmpty((...args: unknown[]) => fn(...args));
+  const name = TO_LOGGER[method as ConsoleMethodName] ?? "info";
+  return skipEmpty((...args: unknown[]) => child[name](...args));
 }
 
-// Re-entrancy latch: while a patched console method dispatches into the
-// logger, nested console.* calls coming BACK from the logger (a custom
-// backend writing to console.log, a reporter that echoes to stdout) bypass
-// the patch and go straight to the original console methods. Without this,
-// console.log → logger.info → console.log recurses until the stack overflows
-// (RangeError: Maximum call stack size exceeded) with no hint at the cause.
-let dispatching = false;
-
-/**
- * Runs fn with the console-patch dispatch flag raised: console calls made
- * by the logger (or by anything inside fn) go straight to the original
- * console methods instead of re-entering the patch. The stream capture
- * uses this so its own dispatch cannot loop through the console patch.
- */
-export function runWithoutConsoleDispatch(fn: () => void): void {
-  const prev = dispatching;
-  dispatching = true;
-  try {
-    fn();
-  } finally {
-    dispatching = prev;
-  }
+interface PatchState {
+  originals?: Record<ConsoleMethodName, LogFunction>;
+  patched?: Record<ConsoleMethodName, LogFunction>;
 }
 
+const state = globalSingleton<PatchState>("console-patch", () => ({}));
+
 /**
- * Overwrites `console.{log,debug,info,warn,error}` so calls route through the
- * given logger — tagged `next.js` for Next's own log lines and `console` for
- * everything else.
- *
- * Re-entrant calls from inside the logger are forwarded to the ORIGINAL
- * console methods: output is preserved, the dispatch loop is broken.
+ * Restores the original console methods. A method someone else has replaced
+ * since the patch is left alone.
  */
-export function patchConsole(logger: Logger): void {
-  const originals = {
-    log: console.log,
-    debug: console.debug,
-    info: console.info,
-    warn: console.warn,
-    error: console.error,
-  };
+export function unpatchConsole(): void {
+  const { originals, patched } = state;
+  if (!originals || !patched) return;
   for (const method of CONSOLE_METHODS) {
-    console[method] = ((...args: unknown[]) => {
-      if (dispatching) {
-        originals[method](...args);
+    if (console[method] === patched[method]) console[method] = originals[method];
+  }
+  state.originals = undefined;
+  state.patched = undefined;
+}
+
+/**
+ * Patches the global `console` to log through `logger`. Returns a function
+ * that restores the original methods.
+ */
+export function patchConsole(logger: Logger): () => void {
+  unpatchConsole();
+  const originals = {} as Record<ConsoleMethodName, LogFunction>;
+  const patched = {} as Record<ConsoleMethodName, LogFunction>;
+  for (const method of CONSOLE_METHODS) originals[method] = console[method];
+
+  const children = new Map<string, Logger>();
+  const tagged = (tag: string): Logger => {
+    let child = children.get(tag);
+    if (!child) {
+      child = logger.withTag(tag);
+      children.set(tag, child);
+    }
+    return child;
+  };
+
+  for (const method of CONSOLE_METHODS) {
+    const original = originals[method];
+    const target = TO_LOGGER[method];
+    patched[method] = function patchedConsoleMethod(...args: unknown[]): void {
+      if (inPipeline()) {
+        original.apply(console, args);
         return;
       }
-      dispatching = true;
+      if (isEmptyMessage(args)) return;
       try {
-        const tag = isNextLog(args) ? NEXT_TAG : "console";
-        routeConsoleMethod(method, logger, tag)(...args);
-      } finally {
-        dispatching = false;
+        runInPipeline(() => tagged(isNextLog(args) ? NEXT_TAG : "console")[target](...args));
+      } catch {
+        runInPipeline(() => original.apply(console, args));
       }
-    }) as Console[ConsoleMethodName];
+    };
+    console[method] = patched[method];
   }
+  state.originals = originals;
+  state.patched = patched;
+  return unpatchConsole;
 }

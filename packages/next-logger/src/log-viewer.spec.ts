@@ -169,3 +169,24 @@ describe("logViewerHandler", () => {
     }
   });
 });
+
+describe("logViewerHandler — filters", () => {
+  it("filters by maximum level and by tag", async () => {
+    resetLogViewer();
+    const reporter = createLogViewerReporter();
+    const log = (level: number, tag: string, message: string) =>
+      reporter.log({ level, tag, args: [message], date: new Date() } as unknown as LogObject, {
+        options: {},
+      } as never);
+    log(0, "console", "err");
+    log(1, "next.js", "warn");
+    log(3, "console", "info");
+    const json = async (query: string) =>
+      (await (await logViewerHandler(new Request(`http://x/__logs?format=json&${query}`))).json()) as {
+        entries: { message: string }[];
+      };
+    expect((await json("level=warn")).entries.map((e) => e.message)).toEqual(["err", "warn"]);
+    expect((await json("tag=console")).entries.map((e) => e.message)).toEqual(["err", "info"]);
+    expect((await json("level=1&tag=console")).entries.map((e) => e.message)).toEqual(["err"]);
+  });
+});

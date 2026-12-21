@@ -1,46 +1,31 @@
 /**
- * Consola reporter feeding the viewer ring buffer.
+ * The reporter that feeds the dev log viewer.
  */
 
-import type { ConsolaReporter, LogObject } from "consola/core";
-import { clampLevel } from "../core/defaults.js";
-import { splitLogArgs } from "../core/log-args.js";
-import { getStore, type LogViewerEntry, type LogViewerOptions } from "./store.js";
+import type { Reporter } from "../core/reporter.js";
+import { clampLevel } from "../core/levels.js";
+import { splitLogArgs } from "../core/record.js";
+import { pushEntry, type LogViewerOptions } from "./store.js";
 
-/** Level index → display name, aligned with consola levels. */
-const LEVEL_NAMES: readonly string[] = [
-  "ERROR", "WARN", "LOG", "INFO", "DEBUG", "TRACE",
-];
+const LEVEL_NAMES = ["ERROR", "WARN", "LOG", "INFO", "DEBUG", "TRACE"] as const;
 
-/**
- * A consola reporter that appends every entry to the viewer ring buffer.
- *
- * Cheap by design: one object build + push per entry, no timers, no
- * network. Attach in dev only (see the log-viewer usage example).
- */
-export function createLogViewerReporter(
-  options: LogViewerOptions = {},
-): ConsolaReporter {
-  const store = getStore(options);
+/** Creates the reporter that records entries for `/__logs`. */
+export function createLogViewerReporter(options: LogViewerOptions = {}): Reporter {
   return {
-    log(logObj: LogObject): void {
-      const { messageParts, structured: extras } = splitLogArgs(logObj);
-
+    log(logObj) {
+      const { messageParts, structured } = splitLogArgs(logObj);
       const level = clampLevel(logObj.level);
-      const entry: LogViewerEntry = {
-        time: (logObj.date ?? new Date()).getTime(),
-        level,
-        levelName: LEVEL_NAMES[level] ?? "INFO",
-        tag: logObj.tag ?? "",
-        message: messageParts.join(" ") || "(empty)",
-        extras,
-      };
-
-      // Ring semantics: push, then trim the oldest beyond capacity.
-      store.buffer.push(entry);
-      if (store.buffer.length > store.capacity) {
-        store.buffer.splice(0, store.buffer.length - store.capacity);
-      }
+      pushEntry(
+        {
+          time: (logObj.date instanceof Date ? logObj.date : new Date()).getTime(),
+          level,
+          levelName: LEVEL_NAMES[level] ?? "INFO",
+          tag: logObj.tag ?? "",
+          message: messageParts.join(" ") || "(empty)",
+          extras: structured,
+        },
+        options,
+      );
     },
   };
 }

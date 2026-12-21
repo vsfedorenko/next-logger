@@ -308,3 +308,39 @@ describe("logger", () => {
     });
   });
 });
+
+describe("buildLogger — backend: \"consola\" behaves like the default path", () => {
+  const origEnv = { ...process.env };
+  afterEach(() => {
+    process.env = { ...origEnv };
+  });
+
+  it("applies LOG_LEVEL and LOG_FORMAT=json", async () => {
+    process.env.LOG_LEVEL = "debug";
+    process.env.LOG_FORMAT = "json";
+    const { buildLogger } = await import("./logger.js");
+    await import("../backends/consola.js");
+    const logger = buildLogger({ kind: "backend", backend: "consola", options: {} });
+    expect(logger.level).toBe(4);
+    const write = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    logger.info("as json");
+    expect(JSON.parse(String(write.mock.calls[0]?.[0]))).toMatchObject({ msg: "as json", level: "info" });
+    write.mockRestore();
+  });
+
+  it("attaches reporters named in the config", async () => {
+    const { buildLogger } = await import("./logger.js");
+    const { defineReporter, removeReporter } = await import("./plugins.js");
+    const seen: string[] = [];
+    defineReporter("__collect__", () => ({ log: (o) => void seen.push(String(o.args[0])) }));
+    const logger = buildLogger({
+      kind: "backend",
+      backend: "consola",
+      options: { level: 3 },
+      reporters: ["__collect__"],
+    });
+    logger.info("reached");
+    expect(seen).toContain("reached");
+    removeReporter("__collect__");
+  });
+});

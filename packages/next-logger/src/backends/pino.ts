@@ -1,166 +1,123 @@
 /**
- * Built-in pino backend adapter.
+ * The pino backend: logs through a pino instance.
  *
- * Registers the `"pino"` backend via {@link defineBackend}. The adapter lazily
- * requires `pino`, creates a pino instance, and wraps it in a Logger-compatible
- * adapter that maps consola's numeric levels (0–5) onto pino's level methods.
+ * Importing this module registers the backend as `"pino"`:
  *
- * `pino` is an **optional** peer dependency — the lazy require happens only
- * when this backend is actually used. If pino is not installed, the adapter
- * throws a clear error.
+ * ```ts
+ * // instrumentation.ts
+ * import "@vsfedorenko/next-logger/backends/pino";
+ * ```
+ * ```ts
+ * // next.config.ts
+ * withLogger({ backend: "pino", backendOptions: { name: "web", level: "debug" } })
+ * ```
  *
- * ## Level mapping
- *
- * | Consola level           | Pino method |
- * |-------------------------|-------------|
- * | `error` / `fatal` (0)   | `error`     |
- * | `warn` (1)              | `warn`      |
- * | `log` (2)               | `info`      |
- * | `info` / `success` (3)  | `info`      |
- * | `debug` (4)             | `debug`     |
- * | `trace` / `verbose` (5) | `trace`     |
+ * Console-style arguments are mapped onto pino's `(mergingObject, msg)`
+ * call: plain-object arguments are merged into the record, the first `Error`
+ * becomes `err` (pino's standard error serializer), any further non-plain
+ * values land in `args`, and the primitives form `msg`.
  */
 
-import { defineBackend, type Logger } from "../core/backend.js";
-import { LOG_METHODS, type LogMethodName } from "../core/wrap-logger.js";
+import { defineBackend, hasBackend, type BackendAdapter, type Logger } from "../core/backend.js";
+import { LOG_METHODS, type LogMethodName } from "../core/logger.js";
+import { isPlainObject, toRecord } from "../core/record.js";
 import { requirePeerSync } from "./peer-require.js";
 
-/**
- * Pino level method names, in consola's ascending severity order.
- */
 type PinoLevel = "fatal" | "error" | "warn" | "info" | "debug" | "trace";
 
-/**
- * A pino logger instance — the subset of level methods this adapter calls.
- * Declared locally (self-contained) so the emitted d.ts never depends on
- * pino's types being installed.
- */
+/** The subset of a pino logger this adapter uses. */
 interface PinoLogger {
   level: string;
-  error(obj: Record<string, unknown>, msg?: string, ...args: unknown[]): void;
-  warn(obj: Record<string, unknown>, msg?: string, ...args: unknown[]): void;
-  info(obj: Record<string, unknown>, msg?: string, ...args: unknown[]): void;
-  debug(obj: Record<string, unknown>, msg?: string, ...args: unknown[]): void;
-  trace(obj: Record<string, unknown>, msg?: string, ...args: unknown[]): void;
-  fatal(obj: Record<string, unknown>, msg?: string, ...args: unknown[]): void;
+  fatal(obj: Record<string, unknown>, msg?: string): void;
+  error(obj: Record<string, unknown>, msg?: string): void;
+  warn(obj: Record<string, unknown>, msg?: string): void;
+  info(obj: Record<string, unknown>, msg?: string): void;
+  debug(obj: Record<string, unknown>, msg?: string): void;
+  trace(obj: Record<string, unknown>, msg?: string): void;
   child(bindings: Record<string, unknown>): PinoLogger;
 }
 
-/**
- * The `pino()` factory.
- */
 type PinoFactory = (options?: Record<string, unknown>) => PinoLogger;
 
-/**
- * {@link Logger} method → pino level method.
- *
- * `fatal` keeps its own pino level; `log` collapses to `info` (pino has no
- * `log` level).
- */
-const METHOD_MAP: Readonly<Record<LogMethodName, PinoLevel>> = {
+const METHOD_TO_PINO: Readonly<Record<LogMethodName, PinoLevel>> = {
   trace: "trace",
   debug: "debug",
   info: "info",
   warn: "warn",
   error: "error",
   fatal: "fatal",
-  log: "info", // pino has no `log` level — `log` (2) collapses to `info`
+  log: "info", // pino has no `log` level
 };
 
-/**
- * Wraps a pino logger instance in a {@link Logger}-compatible adapter.
- *
- * - `level` is exposed as the numeric consola level (0–5), reverse-mapped from
- *   pino's current level label.
- * - Each `Logger` method maps to the corresponding pino level method.
- * - `withTag(tag)` returns a child logger via `pino.child({ tag })`.
- */
-export function wrapPino(pino: PinoLogger): Logger {
-  const methods = {} as Record<LogMethodName, (...args: unknown[]) => void>;
-  for (const method of LOG_METHODS) {
-    // Index at call time and invoke as a method — pino's level methods read
-    // state off `this` (msgPrefix et al.); a detached reference loses it.
-    const pinoLevel = METHOD_MAP[method];
-    methods[method] = (...args: unknown[]): void => {
-      pino[pinoLevel]({}, joinArgs(args));
-    };
-  }
+const PINO_TO_LEVEL: Readonly<Record<string, number>> = {
+  fatal: 0,
+  error: 0,
+  warn: 1,
+  info: 3,
+  debug: 4,
+  trace: 5,
+};
 
-  return {
+/** Maps a pino level label to consola's numeric level (unknown → 3). */
+export function pinoLabelToConsola(label: string): number {
+  return PINO_TO_LEVEL[label] ?? 3;
+}
+
+/**
+ * Maps console-style arguments to pino's `(mergingObject, msg)` pair. See
+ * the module docs for the rules.
+ */
+export function toPinoCall(args: readonly unknown[]): [Record<string, unknown>, string] {
+  const { message, data } = toRecord(args);
+  const merge: Record<string, unknown> = {};
+  const rest: unknown[] = [];
+  for (const value of data) {
+    if (value instanceof Error && !("err" in merge)) merge.err = value;
+    else if (isPlainObject(value)) Object.assign(merge, value);
+    else rest.push(value);
+  }
+  if (rest.length > 0) merge.args = rest;
+  return [merge, message];
+}
+
+/** Adapts a pino instance to the {@link Logger} interface. */
+export function wrapPino(pino: PinoLogger): Logger {
+  const logger = {
     get level(): number {
       return pinoLabelToConsola(pino.level);
     },
-    ...methods,
     withTag(tag: string): Logger {
       return wrapPino(pino.child({ tag }));
     },
-  };
-}
-
-/** Reverse-map a pino level label to a consola numeric level (0–5). */
-export function pinoLabelToConsola(label: string): number {
-  switch (label) {
-    case "fatal":
-      return 0;
-    case "error":
-      return 0;
-    case "warn":
-      return 1;
-    case "info":
-      return 3;
-    case "debug":
-      return 4;
-    case "trace":
-      return 5;
-    default:
-      return 3;
+  } as Logger;
+  for (const method of LOG_METHODS) {
+    const level = METHOD_TO_PINO[method];
+    (logger as unknown as Record<LogMethodName, (...args: unknown[]) => void>)[method] = (
+      ...args: unknown[]
+    ): void => {
+      const [merge, msg] = toPinoCall(args);
+      pino[level](merge, msg);
+    };
   }
+  return logger;
 }
 
 /**
- * Join variadic args into a message string for pino's `msg` parameter.
- *
- * Pino's level methods accept `(mergeObject, msg)`. We join string/number
- * primitives into a space-separated message; objects are stringified inline
- * for simplicity (the JSON reporter is the recommended structured path).
+ * Returns the pino {@link BackendAdapter}: `pino(backendOptions)`, wrapped.
+ * `load` replaces the `require("pino")` (tests, bundlers that need an
+ * explicit import).
  */
-function joinArgs(args: unknown[]): string {
-  return args
-    .map((a) => {
-      if (typeof a === "string") return a;
-      if (a instanceof Error) return a.message;
-      try {
-        return JSON.stringify(a);
-      } catch {
-        return String(a);
-      }
-    })
-    .join(" ");
-}
-
-/**
- * Build the pino backend adapter factory.
- *
- * Lazily requires `pino` on first call. Throws a clear error when pino is not
- * installed.
- */
-export function createPinoBackend(): (
-  options: Record<string, unknown>,
-) => Logger {
-  return (options: Record<string, unknown>): Logger => {
-    const pino = requirePeerSync("pino", "pino", () => require("pino") as PinoFactory);
-    const instance = pino(options);
-    return wrapPino(instance);
+export function createPinoBackend(load: () => unknown = () => require("pino")): BackendAdapter {
+  return (options) => {
+    const loaded = requirePeerSync("pino", "pino", load) as PinoFactory | { default: PinoFactory };
+    const pino = typeof loaded === "function" ? loaded : loaded.default;
+    return wrapPino(pino(options));
   };
 }
 
-/** Register the pino backend under the name `"pino"`. Idempotent. */
+/** Registers the pino backend as `"pino"`. Safe to call repeatedly. */
 export function registerPinoBackend(): void {
-  // The factory itself is lazy — pino is only loaded when the backend is
-  // actually selected. This prevents Turbopack from failing at build time when
-  // pino is not installed (it tries to bundle all reachable require() calls).
   defineBackend("pino", createPinoBackend());
 }
 
-// Auto-register on module load — the factory closure captures nothing eagerly.
-registerPinoBackend();
+if (!hasBackend("pino")) registerPinoBackend();

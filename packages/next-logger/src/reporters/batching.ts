@@ -1,104 +1,142 @@
 /**
- * Shared batching skeleton for network reporters.
+ * The shared engine of the HTTP reporters (Datadog, OTLP): buffer entries,
+ * POST them in batches, and never lose a batch silently.
  *
- * The Datadog and OTLP reporters buffer entries and ship them over HTTP with
- * identical mechanics: flush when `batchSize` entries accumulate or every
- * `flushIntervalMs` (whichever comes first), never throw from `log()`, and
- * drop a failed batch with a single stderr warning. This module is that
- * skeleton, expressed once — a reporter only supplies the URL, headers, and
- * the entry/body serialisation.
+ * - A batch is sent when it reaches `batchSize`, or `flushIntervalMs` after
+ *   its first entry. The timer is `unref`'d: it never keeps the process alive.
+ * - `flush()` sends what is buffered and resolves once every request in
+ *   flight has settled.
+ * - Every batching reporter is flushed on `beforeExit` and by
+ *   {@link flushReporters} (which `shutdown()` calls), so short-lived
+ *   processes don't drop their last batch.
+ * - A network error or a non-2xx response is reported on stderr (rate-limited,
+ *   never through the patched console, so it can't loop).
  */
 
-import type { ConsolaReporter, LogObject } from "consola/core";
+import type { LogObject } from "consola/core";
+import type { Reporter } from "../core/reporter.js";
+import { globalSingleton } from "../core/global.js";
+import { internalWarn } from "../core/internal.js";
 
-/** Batching knobs shared by every batching reporter. */
+/** Batching options shared by the HTTP reporters. */
 export interface BatchingOptions {
-  /** Entries per flush batch. Default `50`. */
+  /** Entries per request (default 50). */
   batchSize?: number;
-  /** Max milliseconds a buffered entry waits before flush. Default `5000`. */
+  /** Longest time an entry waits before being sent, in ms (default 5000). */
   flushIntervalMs?: number;
 }
 
-/**
- * A ConsolaReporter with an explicit flush: entries buffered below the batch
- * threshold would otherwise be lost at process shutdown.
- */
-export interface FlushableReporter extends ConsolaReporter {
-  /** Ship any buffered entries immediately. Call on shutdown/beforeExit. */
-  flush(): void;
+/** A reporter with a {@link FlushableReporter.flush} to send what is buffered. */
+export interface FlushableReporter extends Reporter {
+  /** Sends the buffered entries; resolves when every request in flight has settled. */
+  flush(): Promise<void>;
 }
 
 export const DEFAULT_BATCH_SIZE = 50;
 export const DEFAULT_FLUSH_INTERVAL_MS = 5_000;
 
-/** What a batching reporter supplies beyond the shared skeleton. */
+/** Configuration of {@link createBatchingReporter}. */
 export interface BatchingConfig<TEntry> extends BatchingOptions {
-  /** Intake URL POSTed to on every flush. */
+  /** Endpoint the batches are POSTed to. */
   url: string;
-  /** Request headers (including auth and `Content-Type`). */
+  /** Request headers (content type, API key, …). */
   headers: Record<string, string>;
-  /** Convert a consola log object into a buffered entry. */
+  /** Converts a log object to a wire entry. */
   toEntry(logObj: LogObject): TEntry;
-  /** Serialise a batch into the request body. */
+  /** Builds the request body from a batch. */
   buildBody(batch: TEntry[]): string;
-  /** Reporter label used in the dropped-batch warning (`"datadog"`, …). */
+  /** Reporter name used in diagnostics (`"datadog"`). */
   label: string;
-  /** Plural noun for buffered items in the warning (`"entries"`, …). */
+  /** Plural noun used in diagnostics (`"entries"`). */
   entryNoun: string;
-  /** Injectable transport (tests). Defaults to global `fetch`. */
+  /** The `fetch` implementation (tests inject one). */
   transport?: typeof fetch;
 }
 
-/**
- * Create a ConsolaReporter that buffers `toEntry` output and POSTs batches.
- *
- * Failures never throw from `log()` — the batch is dropped with a single
- * stderr warning (logging must not take the app down).
- */
-export function createBatchingReporter<TEntry>(
-  config: BatchingConfig<TEntry>,
-): FlushableReporter {
-  const batchSize = config.batchSize ?? DEFAULT_BATCH_SIZE;
-  const flushIntervalMs = config.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS;
+const live = globalSingleton("batching-reporters", () => {
+  const set = new Set<FlushableReporter>();
+  if (typeof process !== "undefined" && typeof process.once === "function") {
+    process.once("beforeExit", () => {
+      void flushAll(set);
+    });
+  }
+  return set;
+});
+
+function flushAll(set: Set<FlushableReporter>): Promise<void> {
+  return Promise.all([...set].map((r) => r.flush())).then(() => undefined);
+}
+
+/** Flushes every batching reporter in the process. */
+export function flushReporters(): Promise<void> {
+  return flushAll(live);
+}
+
+/** Creates a batching HTTP reporter — see the module docs. */
+export function createBatchingReporter<TEntry>(config: BatchingConfig<TEntry>): FlushableReporter {
+  const batchSize = Math.max(1, config.batchSize ?? DEFAULT_BATCH_SIZE);
+  const interval = config.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS;
   const transport = config.transport ?? fetch;
-
   let buffer: TEntry[] = [];
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const inFlight = new Set<Promise<void>>();
 
-  /** Flush any buffered entries now (shutdown hooks, tests). */
-  const flush = (): void => {
-    if (timer !== null) {
+  const send = (batch: TEntry[]): void => {
+    const drop = (reason: string): void =>
+      internalWarn(`${config.label} reporter dropped a batch of ${batch.length} ${config.entryNoun} (${reason})`);
+    let request: Promise<void>;
+    try {
+      request = transport(config.url, {
+        method: "POST",
+        headers: config.headers,
+        body: config.buildBody(batch),
+      }).then(
+        (res) => {
+          if (res && res.ok === false) drop(`HTTP ${res.status}`);
+        },
+        (err: unknown) => drop(String(err)),
+      );
+    } catch (err) {
+      drop(String(err));
+      return;
+    }
+    inFlight.add(request);
+    void request.finally(() => inFlight.delete(request));
+  };
+
+  const flushBuffer = (): void => {
+    if (timer !== undefined) {
       clearTimeout(timer);
-      timer = null;
+      timer = undefined;
     }
     if (buffer.length === 0) return;
-
     const batch = buffer;
     buffer = [];
-
-    void transport(config.url, {
-      method: "POST",
-      headers: config.headers,
-      body: config.buildBody(batch),
-    }).catch((err: unknown) => {
-      console.warn(
-        `@vsfedorenko/next-logger: ${config.label} reporter dropped a batch of ` +
-          `${batch.length} ${config.entryNoun} (${String(err)})`,
-      );
-    });
+    send(batch);
   };
 
-  return {
-    log(logObj: LogObject) {
-      buffer.push(config.toEntry(logObj));
-      if (buffer.length >= batchSize) {
-        flush();
+  const reporter: FlushableReporter = {
+    log(logObj) {
+      let entry: TEntry;
+      try {
+        entry = config.toEntry(logObj);
+      } catch (err) {
+        internalWarn(`${config.label} reporter could not convert a log entry (${String(err)})`);
         return;
       }
-      if (timer === null) {
-        timer = setTimeout(flush, flushIntervalMs);
+      buffer.push(entry);
+      if (buffer.length >= batchSize) {
+        flushBuffer();
+      } else if (timer === undefined) {
+        timer = setTimeout(flushBuffer, interval);
+        timer.unref?.();
       }
     },
-    flush,
+    async flush() {
+      flushBuffer();
+      await Promise.allSettled([...inFlight]);
+    },
   };
+  live.add(reporter);
+  return reporter;
 }
