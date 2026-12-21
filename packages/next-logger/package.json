@@ -90,12 +90,12 @@
     "./dist/backends/winston.js"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "build": "tsc",
-    "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "vitest --config vitest.e2e.config.ts run",
@@ -121,15 +121,15 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/node": "^26.1.1",
+    "@types/node": "^26.6.12",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/coverage-v8": "^5.1.2",
     "consola": "^3.4.2",
-    "eslint": "^10.8.1",
-    "globals": "^17.11.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
     "typescript": "^6.0.2",
-    "typescript-eslint": "^8.67.0",
-    "vitest": "^4.1.10"
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public"
