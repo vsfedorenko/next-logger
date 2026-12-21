@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { correlationMiddleware } from "@vsfedorenko/next-logger";
+
+const withCorrelation = correlationMiddleware();
 
 /**
  * Emits deterministic console lines that the e2e driver looks for in the
@@ -16,8 +19,15 @@ import { NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export async function GET() {
+export async function GET(request: Request) {
+  // Everything logged inside carries { requestId } from the X-Request-ID header.
+  return withCorrelation(request, () => handle());
+}
+
+function handle() {
   console.log("E2E_CONSOLE_TEST");
+  // A structured argument (multi-line when pretty-printed in text mode).
+  console.info("E2E_OBJECT", { order: { id: 42, items: ["a", "b"] } });
   console.warn("E2E_CONSOLE_WARN");
   console.debug("E2E_DEBUG_TEST");
   // A Next.js-style marker-prefixed line — verifies the classifier tags these

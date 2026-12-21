@@ -6,6 +6,7 @@ import {
   run,
   sleep,
   startFixtureServer,
+  stripAnsi,
   type ServerHandle,
 } from "./helpers";
 
@@ -32,7 +33,9 @@ const FIXTURE = fixtureDir("fixture");
 const PORT = 3917;
 const BASE = `http://localhost:${PORT}`;
 
-type JsonLog = { msg?: string; tag?: string; level?: string; type?: string };
+type JsonLog = { msg?: string; tag?: string; level?: string; type?: string; args?: unknown[] };
+
+const REQUEST_ID = "e2e-req-1";
 
 describe("real Next.js app", () => {
   let handle: ServerHandle | undefined;
@@ -57,6 +60,42 @@ describe("real Next.js app", () => {
     });
   }, 300_000);
 
+/**
+ * Text mode in a non-TTY (the default in containers and CI): 0.9.x printed
+ * every console call twice there — once formatted, once re-captured from
+ * stdout as "[stdout] …" — and split pretty-printed objects into one entry
+ * per line.
+ */
+describe("real Next.js app — text output", () => {
+  const TEXT_PORT = 3918;
+  let handle: ServerHandle | undefined;
+
+  beforeAll(async () => {
+    // The fixture is already installed and built by the JSON suite above
+    // (same file, sequential), but build again if this suite runs alone.
+    await run(FIXTURE, "bun", ["install"], 240_000);
+    await run(FIXTURE, "bun", ["run", "build"], 240_000);
+    handle = await startFixtureServer({ cwd: FIXTURE, port: TEXT_PORT });
+  }, 300_000);
+
+  afterAll(() => {
+    handle?.server.kill("SIGTERM");
+  });
+
+  it("prints each console call once, objects kept whole", async () => {
+    const before = handle!.read().length;
+    const res = await fetch(`http://localhost:${TEXT_PORT}/api/log`);
+    expect(res.ok).toBe(true);
+    await sleep(1000);
+    const text = stripAnsi(handle!.read().slice(before));
+    expect(text.match(/E2E_CONSOLE_TEST/g)).toHaveLength(1);
+    expect(text.match(/E2E_OBJECT/g)).toHaveLength(1);
+    expect(text.match(/items/g)).toHaveLength(1);
+    expect(text).not.toMatch(/\[stdout\].*E2E_/);
+    expect(text).toMatch(/\[console\].*E2E_CONSOLE_TEST/);
+  }, 30_000);
+}, 300_000);
+
   afterAll(() => {
     handle?.server.kill("SIGTERM");
   });
@@ -64,11 +103,26 @@ describe("real Next.js app", () => {
   // Hit /api/log and return only the JSON logs emitted SINCE the call.
   async function logsSinceHit(): Promise<JsonLog[]> {
     const before = output().length;
-    const res = await fetch(`${BASE}/api/log`);
+    const res = await fetch(`${BASE}/api/log`, { headers: { "X-Request-ID": REQUEST_ID } });
     expect(res.ok).toBe(true);
     await sleep(1000); // let the patched logger flush
     return parseJsonLines<JsonLog>(output().slice(before), ["msg", "level"]);
   }
+
+  it("attaches the request's correlation ID to everything logged while handling it", async () => {
+    const logs = await logsSinceHit();
+    const plain = logs.find((e) => e.msg === "E2E_CONSOLE_TEST");
+    expect(plain?.args).toEqual([{ requestId: REQUEST_ID }]);
+    // An object argument gets the ID merged in, not a second object.
+    const object = logs.find((e) => e.msg === "E2E_OBJECT");
+    expect(object?.args).toEqual([{ requestId: REQUEST_ID, order: { id: 42, items: ["a", "b"] } }]);
+  }, 30_000);
+
+  it("emits every console call exactly once (no re-capture of its own output)", async () => {
+    const logs = await logsSinceHit();
+    expect(logs.filter((e) => e.msg === "E2E_CONSOLE_TEST")).toHaveLength(1);
+    expect(logs.filter((e) => e.msg?.includes("E2E_CONSOLE_TEST") && e.tag !== "console")).toHaveLength(0);
+  }, 30_000);
 
   it("routes console.log through consola tagged 'console' (stdout)", async () => {
     const logs = await logsSinceHit();
@@ -99,5 +153,41 @@ describe("real Next.js app", () => {
     const entry = logs.find((e) => e.msg?.includes("E2E_NEXT_STYLE"));
     expect(entry, "expected E2E_NEXT_STYLE in JSON output").toBeTruthy();
     expect(entry?.tag).toBe("next.js");
+  }, 30_000);
+}, 300_000);
+
+/**
+ * Text mode in a non-TTY (the default in containers and CI): 0.9.x printed
+ * every console call twice there — once formatted, once re-captured from
+ * stdout as "[stdout] …" — and split pretty-printed objects into one entry
+ * per line.
+ */
+describe("real Next.js app — text output", () => {
+  const TEXT_PORT = 3918;
+  let handle: ServerHandle | undefined;
+
+  beforeAll(async () => {
+    // The fixture is already installed and built by the JSON suite above
+    // (same file, sequential), but build again if this suite runs alone.
+    await run(FIXTURE, "bun", ["install"], 240_000);
+    await run(FIXTURE, "bun", ["run", "build"], 240_000);
+    handle = await startFixtureServer({ cwd: FIXTURE, port: TEXT_PORT });
+  }, 300_000);
+
+  afterAll(() => {
+    handle?.server.kill("SIGTERM");
+  });
+
+  it("prints each console call once, objects kept whole", async () => {
+    const before = handle!.read().length;
+    const res = await fetch(`http://localhost:${TEXT_PORT}/api/log`);
+    expect(res.ok).toBe(true);
+    await sleep(1000);
+    const text = stripAnsi(handle!.read().slice(before));
+    expect(text.match(/E2E_CONSOLE_TEST/g)).toHaveLength(1);
+    expect(text.match(/E2E_OBJECT/g)).toHaveLength(1);
+    expect(text.match(/items/g)).toHaveLength(1);
+    expect(text).not.toMatch(/\[stdout\].*E2E_/);
+    expect(text).toMatch(/\[console\].*E2E_CONSOLE_TEST/);
   }, 30_000);
 }, 300_000);

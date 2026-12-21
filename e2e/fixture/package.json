@@ -8,12 +8,12 @@
   "dependencies": {
     "@vsfedorenko/next-logger": "workspace:*",
     "consola": "^3.4.2",
-    "next": "^16.2.10",
+    "next": "^16.5.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
-    "@types/react": "19.2.18",
+    "@types/react": "19.3.4",
     "typescript": "^5.9.3",
     "@types/node": "^26.1.1",
     "@types/react-dom": "^19.0.0"
