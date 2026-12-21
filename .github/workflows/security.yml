@@ -19,8 +19,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Audit dependencies
         # The repo is bun-managed (bun.lock); bun audit reads it directly.
-        # Production focus: runtime deps are what ships to consumers.
-        run: bun audit --production
+        # It covers the whole workspace (the e2e apps and dev tooling too), so
+        # it fails on high and critical advisories; moderate ones in dev-only
+        # tools (eslint, typedoc) are left to Dependabot.
+        run: bun audit --production --audit-level=high
 
   codeql:
     name: CodeQL
@@ -33,10 +35,10 @@ jobs:
         language: [typescript]
     steps:
       - uses: actions/checkout@v7
-      - uses: github/codeql-action/init@v3
+      - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@v4
         with:
           category: '/language:${{ matrix.language }}'
 

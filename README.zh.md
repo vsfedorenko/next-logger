@@ -5,6 +5,8 @@
 
 > 语言：[English](README.md)（完整文档，推荐） | [Русский](README.ru.md) | **中文**（精简版）
 
+> 从 0.9 升级？行为变化和新 API 见 [docs/MIGRATION-1.0.md](docs/MIGRATION-1.0.md)（英文）。
+
 > **注意：** 本中文文档为精简版，仅覆盖核心功能。完整文档（自定义后端、
 > 脱敏、Pino/Winston/Datadog/OpenTelemetry、日志查看器、插件系统、
 > 采样、关联 ID、结构化元数据）请参阅 [English README](README.md)。
@@ -123,7 +125,7 @@ console 补丁开启时，自身通过 `console.log`/`console.error` 输出的 b
 （Loki、Datadog、CloudWatch、Elasticsearch）。适合生产环境。
 
 ```json
-{"level":"info","type":"log","tag":"console","msg":"API /api/hello hit","date":"2026-07-12T10:00:00.000Z"}
+{"level":"info","type":"info","tag":"console","msg":"API /api/hello hit","date":"2026-07-12T10:00:00.000Z"}
 ```
 
 每行包含：
@@ -133,7 +135,7 @@ console 补丁开启时，自身通过 `console.log`/`console.error` 输出的 b
 | `level`| 命名级别（`error`/`warn`/`info`/`debug`/`trace`）                     |
 | `type` | consola 日志类型（`error`、`warn`、`info`、`success`、`ready`、`event` 等）|
 | `tag`  | consola 标签（`next.js`、`console`、…）                               |
-| `msg`  | 消息字符串（多个字符串参数以空格连接）                                |
+| `msg`  | 所有字符串、数字、布尔值和错误消息，按调用顺序以空格连接；会替换 printf 占位符（`%s %d %o` …） |
 | `date` | ISO 8601 时间戳                                                       |
 | `args` | 额外的结构化参数（无则省略）                                          |
 

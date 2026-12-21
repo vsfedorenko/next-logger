@@ -7,7 +7,7 @@ Thanks for your interest in contributing! This is a small project — no bureauc
 ```sh
 git clone https://github.com/vsfedorenko/next-logger.git
 cd next-logger
-npm install
+bun install
 ```
 
 ## Project structure
@@ -17,36 +17,51 @@ Layered — dependencies point **down only**:
 ```
 src/
   index.ts            — server entry (public barrel)
-  browser.ts          — client-side entry (no patching, env-driven consola)
-  init.ts             — runtime init: buildLogger + capture + patchConsole
-  log-viewer.ts       — dev viewer facade (pinned): handler + public API
-  viewer/             — viewer internals: ring-buffer store, reporter, HTML
-  core/               — kernel: Logger interface, backend registry factory,
-                         log-method wrapping, arg splitting, level clamping,
-                         env defaults. Imports NOTHING internal.
-  config/             — build-time + runtime config pipeline: withLogger
-                         (serialises into NEXT_LOGGER_CONFIG env), config.ts
-                         (reads/resolves it), plugins.ts (reporter/preset
-                         registries), logger.ts (builds the instance)
+  browser.ts          — client entry (no patching, env-driven consola)
+  init.ts             — runtime: init / getLogger / shutdown
+  log-viewer.ts       — dev viewer entry: route handler + public API
+  core/               — kernel: Logger contract, levels, env defaults,
+                         argument → record normalisation, registries,
+                         process-wide singletons, the reentrancy guard
+  reporters/          — json, redaction, batching engine, datadog, otlp,
+                         pino bridge, sentry
+  patches/            — console patch, stdout/stderr capture, Next.js
+                         output classifier
+  features/           — request context, correlation IDs, metadata,
+                         sampling (wrap a Logger)
+  viewer/             — dev viewer internals: store, reporter, HTML
   backends/           — consola (default), pino, winston adapters
-  reporters/          — json, redaction, datadog, otlp, pino, sentry,
-                         batching skeleton, optional-import memoizer
-  patches/            — stdout/stderr capture, console.* interceptor,
-                         Next.js log classifier
-  features/           — metadata, sampling, request-scoped logging,
-                         correlation IDs (wrap a Logger, depend on core only)
-e2e/                 — real Next 16 Turbopack apps + driver tests
+  config/             — withLogger (build time), config loading/resolution,
+                         plugin registries, buildLogger
+e2e/                 — real Next.js apps (consola, pino, winston) + driver tests
 examples/basic/      — runnable example app
 ```
 
-Import rules: `core` → (nothing internal); `config`/`backends`/`reporters`/`patches`/`features` → `core` + same layer; entries (`index`, `init`, `browser`, `log-viewer`) → everything. Public entry files and the `backends/`/`reporters/` directories are **pinned** by the package `exports` map — moving them breaks consumers.
+Layers, lowest first — a module imports only from its own layer and the
+layers below it (ESLint enforces this):
+
+1. `core`
+2. `reporters`, `patches`, `features`, `viewer`
+3. `backends`
+4. `config`
+5. entries (`index`, `init`, `browser`, `log-viewer`)
+
+Public entry files and the `backends/` / `reporters/` files are **pinned** by
+the package `exports` map — moving them breaks consumers.
+
+State that must survive HMR and duplicate Turbopack bundles (registries,
+patches, the request-context store) goes through `globalSingleton()` in
+`core/global.ts`, never module scope.
 
 ## Commands
 
 ```sh
-npm test              # unit tests (vitest)
-bun run test:e2e      # e2e on real Next 16 apps (bun workspaces fixtures: consola + pino)
+bun install           # install (bun workspaces)
+bun run test          # unit tests (vitest)
+bun run lint          # eslint, zero warnings allowed
+bun run typecheck     # sources and tests
 bun run build         # tsc → packages/next-logger/dist/
+bun run test:e2e      # e2e on real Next.js apps (consola, pino, winston fixtures)
 ```
 
 ## Code style
@@ -54,6 +69,7 @@ bun run build         # tsc → packages/next-logger/dist/
 - TypeScript strict mode. No `as any`, `@ts-ignore`, or `@ts-expect-error`.
 - Match existing patterns — read the file before editing.
 - Keep changes minimal and focused. A bug fix shouldn't refactor surrounding code.
+- Every behaviour change comes with a test; output that reaches users (JSON shape, wire formats) is pinned by tests.
 
 ## Commit conventions
 
