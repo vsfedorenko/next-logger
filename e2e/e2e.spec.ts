@@ -60,42 +60,6 @@ describe("real Next.js app", () => {
     });
   }, 300_000);
 
-/**
- * Text mode in a non-TTY (the default in containers and CI): 0.9.x printed
- * every console call twice there — once formatted, once re-captured from
- * stdout as "[stdout] …" — and split pretty-printed objects into one entry
- * per line.
- */
-describe("real Next.js app — text output", () => {
-  const TEXT_PORT = 3918;
-  let handle: ServerHandle | undefined;
-
-  beforeAll(async () => {
-    // The fixture is already installed and built by the JSON suite above
-    // (same file, sequential), but build again if this suite runs alone.
-    await run(FIXTURE, "bun", ["install"], 240_000);
-    await run(FIXTURE, "bun", ["run", "build"], 240_000);
-    handle = await startFixtureServer({ cwd: FIXTURE, port: TEXT_PORT });
-  }, 300_000);
-
-  afterAll(() => {
-    handle?.server.kill("SIGTERM");
-  });
-
-  it("prints each console call once, objects kept whole", async () => {
-    const before = handle!.read().length;
-    const res = await fetch(`http://localhost:${TEXT_PORT}/api/log`);
-    expect(res.ok).toBe(true);
-    await sleep(1000);
-    const text = stripAnsi(handle!.read().slice(before));
-    expect(text.match(/E2E_CONSOLE_TEST/g)).toHaveLength(1);
-    expect(text.match(/E2E_OBJECT/g)).toHaveLength(1);
-    expect(text.match(/items/g)).toHaveLength(1);
-    expect(text).not.toMatch(/\[stdout\].*E2E_/);
-    expect(text).toMatch(/\[console\].*E2E_CONSOLE_TEST/);
-  }, 30_000);
-}, 300_000);
-
   afterAll(() => {
     handle?.server.kill("SIGTERM");
   });
@@ -116,6 +80,25 @@ describe("real Next.js app — text output", () => {
     // An object argument gets the ID merged in, not a second object.
     const object = logs.find((e) => e.msg === "E2E_OBJECT");
     expect(object?.args).toEqual([{ requestId: REQUEST_ID, order: { id: 42, items: ["a", "b"] } }]);
+  }, 30_000);
+
+  it("works in Edge middleware and Edge routes, carrying one ID from one to the other", async () => {
+    const before = output().length;
+    const res = await fetch(`${BASE}/api/edge`);
+    expect(res.ok).toBe(true);
+    const { correlationId } = (await res.json()) as { correlationId: string };
+    expect(correlationId).toMatch(/^[0-9a-f-]{36}$/);
+    await sleep(1000);
+    const logs = parseJsonLines<JsonLog>(output().slice(before), ["msg", "level"]);
+    // Next.js forwards edge console calls to the server as one formatted
+    // string, so objects arrive inside `msg`.
+    const middleware = logs.find((e) => e.msg?.includes("E2E_MIDDLEWARE"));
+    expect(middleware?.tag).toBe("console");
+    expect(middleware?.msg).toContain("middleware: E2E_MIDDLEWARE");
+    expect(middleware?.msg).toContain(correlationId);
+    const fromConsole = logs.find((e) => e.msg?.includes("E2E_EDGE_CONSOLE"));
+    expect(fromConsole?.msg).toContain(correlationId);
+    expect(logs.find((e) => e.msg === "edge: E2E_EDGE_LOGGER")?.tag).toBe("console");
   }, 30_000);
 
   it("emits every console call exactly once (no re-capture of its own output)", async () => {

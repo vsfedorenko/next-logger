@@ -147,3 +147,36 @@ describe("init", () => {
     expect(init({ console: false, streams: false }).level).toBe(5);
   });
 });
+
+describe("init / getLogger in the Edge Runtime", () => {
+  const g = globalThis as { EdgeRuntime?: unknown };
+  const originalWarn = console.warn;
+
+  beforeEach(() => {
+    vi.resetModules();
+    g.EdgeRuntime = "edge-runtime";
+  });
+
+  afterEach(async () => {
+    delete g.EdgeRuntime;
+    const { shutdown } = await import("./init.js");
+    await shutdown();
+    vi.restoreAllMocks();
+  });
+
+  it("getLogger() returns a console logger instead of throwing", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { getLogger } = await import("./init.js");
+    const logger = getLogger();
+    expect(getLogger()).toBe(logger);
+    logger.withTag("mw").warn("careful");
+    expect(warn).toHaveBeenCalledWith("mw:", "careful");
+  });
+
+  it("init() patches nothing and returns the same console logger", async () => {
+    const { init, getLogger } = await import("./init.js");
+    const logger = init();
+    expect(logger).toBe(getLogger());
+    expect(console.warn).toBe(originalWarn);
+  });
+});

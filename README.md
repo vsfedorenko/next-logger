@@ -125,6 +125,26 @@ console.info("order placed", { orderId: 42 });
 `getLogger()` returns the plain backend logger; wrap it with
 `withLogContext(getLogger())` to get the same behaviour for direct calls.
 
+### Edge Runtime (middleware, `runtime = "edge"`)
+
+The main entry can be imported in Edge code — middleware on Next.js 15,
+`middleware.ts` on 16, and routes with `export const runtime = "edge"`.
+`init()` can't run there (there is no instrumentation hook or output stream),
+so `getLogger()` returns a logger that writes through `console`, with the tag
+as a `tag:` prefix. On `next start` Next.js forwards those calls to the
+server process, where `init()` routes them like any other `console` call
+(JSON included); on Vercel they land in the function logs.
+
+```ts
+import { getLogger } from "@vsfedorenko/next-logger";
+
+getLogger().withTag("middleware").info("redirecting", request.nextUrl.pathname);
+```
+
+Next.js turns each forwarded call into one formatted string, so objects
+logged in Edge code arrive inside `msg` rather than `args`, and it reports
+edge `console.warn` as an error.
+
 ### Backends that write to `console`
 
 When console patching is active, a logger implementation that itself prints
@@ -863,25 +883,36 @@ line, a huge value) is replaced by a fresh UUID.
 
 ### `correlationMiddleware`
 
-Drop-in Next.js middleware that reads `X-Request-ID` (generating a UUIDv4 when
-missing) and establishes the active log context for the downstream handler.
+A wrapper for route handlers: it reads `X-Request-ID` (generating a UUIDv4
+when it is missing or unsafe) and runs the handler inside a log scope that
+carries it.
 
 ```ts
-// middleware.ts
-import { correlationMiddleware } from "@vsfedorenko/next-logger";
+// app/api/orders/route.ts
+import { correlationMiddleware, getCorrelationId } from "@vsfedorenko/next-logger";
 
-export const middleware = correlationMiddleware();
-export const config = { matcher: ["/((?!_next).*)"] };
+const withCorrelation = correlationMiddleware();
+
+export function GET(request: Request) {
+  return withCorrelation(request, () => {
+    console.info("listing orders"); // → carries { requestId }
+    return Response.json({ ok: true, correlationId: getCorrelationId() });
+  });
+}
 ```
 
-Downstream route handlers can read the ID directly:
+Middleware runs in a separate invocation, so it can't share that scope with
+the route. Give the request an ID there with `withCorrelationHeader` and the
+route's wrapper picks up the same one:
 
 ```ts
-import { getCorrelationId } from "@vsfedorenko/next-logger";
+// middleware.ts (or proxy.ts on Next.js 16)
+import { NextResponse, type NextRequest } from "next/server";
+import { withCorrelationHeader } from "@vsfedorenko/next-logger";
 
-export function GET() {
-  const id = getCorrelationId(); // "3f2504e0-..."
-  return Response.json({ ok: true, correlationId: id });
+export function middleware(request: NextRequest) {
+  const headers = withCorrelationHeader(request);
+  return NextResponse.next({ request: { headers } });
 }
 ```
 

@@ -102,3 +102,36 @@ describe("browser entry", () => {
     expect(typeof child.withTag).toBe("function");
   });
 });
+
+describe("browser entry in the Edge Runtime", () => {
+  const g = globalThis as { EdgeRuntime?: unknown };
+
+  afterEach(() => {
+    delete g.EdgeRuntime;
+    vi.restoreAllMocks();
+  });
+
+  it("logs plain console calls with the tag first", async () => {
+    g.EdgeRuntime = "edge-runtime";
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { logger } = await loadBrowser();
+    logger.withTag("edge").info("hit", { a: 1 });
+    logger.error("bad");
+    expect(info).toHaveBeenCalledWith("edge:", "hit", { a: 1 });
+    expect(error).toHaveBeenCalledWith("bad");
+  });
+
+  it("maps every level to a console method", async () => {
+    const { plainConsoleReporter } = await loadBrowser();
+    const calls: string[] = [];
+    for (const m of ["error", "warn", "log", "info", "debug"] as const) {
+      vi.spyOn(console, m).mockImplementation(() => calls.push(m));
+    }
+    for (const level of [0, 1, 2, 3, 4, 5]) {
+      plainConsoleReporter.log({ level, args: ["x"], type: "log", tag: "", date: new Date() } as never, {} as never);
+    }
+    plainConsoleReporter.log({ level: 3, message: "m", args: [], type: "info", tag: "", date: new Date() } as never, {} as never);
+    expect(calls).toEqual(["error", "warn", "log", "info", "debug", "debug", "info"]);
+  });
+});

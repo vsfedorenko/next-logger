@@ -20,6 +20,7 @@
 import type { LogObject } from "consola/core";
 import type { Reporter } from "../core/reporter.js";
 import { runInPipeline } from "../core/guard.js";
+import { nodeStream } from "../core/runtime.js";
 import { levelName } from "../core/levels.js";
 import { toJsonSafe, toRecord } from "../core/record.js";
 
@@ -50,8 +51,9 @@ export function createJsonReporter(stream?: JsonStream): Reporter {
   return {
     log(logObj) {
       const line = `${JSON.stringify(logObjectToJson(logObj))}\n`;
-      const target = stream ?? (logObj.level <= 1 ? process.stderr : process.stdout);
-      runInPipeline(() => target.write(line));
+      const target = stream ?? nodeStream(logObj.level <= 1 ? "stderr" : "stdout");
+      if (target) runInPipeline(() => target.write(line));
+      else (logObj.level <= 1 ? console.error : console.log)(line.trimEnd());
     },
   };
 }
