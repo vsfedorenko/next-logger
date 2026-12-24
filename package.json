@@ -17,7 +17,6 @@
     "test:coverage": "bun run --filter '@vsfedorenko/next-logger' test:coverage"
   },
   "devDependencies": {
-    "@typescript/native": "npm:typescript@^7.1.2",
     "@vsfedorenko/next-logger": "workspace:*",
     "typedoc": "^0.28.20",
     "typescript": "^6.0.3",
