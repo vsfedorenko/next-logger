@@ -203,6 +203,23 @@ production.
 `[Circular]`; BigInt, `Map`, `Set`, даты и типизированные массивы получают
 читаемый JSON-вид.
 
+### Чтение JSON-логов: `next-logger pretty`
+
+В пакете есть небольшая команда, которая превращает JSON-строки обратно в
+читаемые. Можно оставить `LOG_FORMAT=json` в production и читать логи у себя
+или по SSH:
+
+```bash
+LOG_FORMAT=json next start | npx next-logger pretty
+kubectl logs deploy/web | npx next-logger pretty --level warn
+```
+
+Понимает JSON-строки next-logger, pino и winston; остальные строки (баннеры
+Next.js, обычный текст) проходят без изменений. Опции: `--level <уровень>`
+(этот уровень и серьёзнее), `--tag <тег>`, `--no-time`, `--color` /
+`--no-color` (в терминале цвета включены, `NO_COLOR` их выключает). Тот же
+форматтер доступен из кода: `import { prettyLine } from "@vsfedorenko/next-logger/pretty"`.
+
 ## Редактирование (Redaction)
 
 **Redaction-репортер** — это middleware, вырезающее чувствительные данные из

@@ -142,6 +142,21 @@ console 补丁开启时，自身通过 `console.log`/`console.error` 输出的 b
 错误会被序列化为 `{ name, message, stack }`。循环引用会变成
 `[Circular]`。BigInt 会被转成字符串。
 
+### 阅读 JSON 日志：`next-logger pretty`
+
+包内自带一个小命令，把 JSON 行还原成易读的格式。生产环境可以保留
+`LOG_FORMAT=json`，在本地或 SSH 上照样方便阅读：
+
+```bash
+LOG_FORMAT=json next start | npx next-logger pretty
+kubectl logs deploy/web | npx next-logger pretty --level warn
+```
+
+支持 next-logger、pino 和 winston 的 JSON 行；其他行（Next.js 横幅、普通文本）
+原样输出。选项：`--level <级别>`（该级别及更严重）、`--tag <标签>`、`--no-time`、
+`--color` / `--no-color`（终端中默认着色，`NO_COLOR` 可关闭）。代码中也可使用：
+`import { prettyLine } from "@vsfedorenko/next-logger/pretty"`。
+
 ## 浏览器 / Client Components
 
 服务端入口会补丁 `console.*`，这只在 Node.js 中有意义。对于

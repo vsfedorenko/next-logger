@@ -37,6 +37,8 @@ export default tseslint.config(
   layer(["src/reporters/**", "src/patches/**", "src/features/**", "src/viewer/**"], ["backends", "config"]),
   layer(["src/backends/**"], ["config", "patches", "features", "viewer"]),
   layer(["src/config/**"], ["patches", "features", "viewer"]),
+  // The CLI only reads log lines: core helpers, nothing that patches or logs.
+  layer(["src/cli/**", "src/bin/**"], ["reporters", "patches", "features", "viewer", "backends", "config"]),
 );
 
 function layer(files, forbidden) {
