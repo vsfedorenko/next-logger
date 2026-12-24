@@ -6,6 +6,12 @@ All notable changes to this project are generated automatically from
 
 ## [unreleased]
 
+### CI
+
+
+- Let Dependabot update bun.lock (#106) ([`61bbb66`](https://github.com/vsfedorenko/next-logger/commit/61bbb66a654c71e28069aa860d913b8db4cfd26e))
+## [1.0.0](https://github.com/vsfedorenko/next-logger/releases/tag/v1.0.0) — 2026-12-21
+
 ### Changed
 
 
@@ -15,6 +21,8 @@ All notable changes to this project are generated automatically from
 
 
 - Update CHANGELOG.md ([`4476843`](https://github.com/vsfedorenko/next-logger/commit/447684322fe364e397b804ef651119a1890fa06c))
+
+- Update CHANGELOG.md ([`0f7ffb7`](https://github.com/vsfedorenko/next-logger/commit/0f7ffb72d54c0c209962b710c7e0571480588f34))
 ## [0.9.3](https://github.com/vsfedorenko/next-logger/releases/tag/v0.9.3) — 2026-08-26
 
 ### Changed
