@@ -9,7 +9,7 @@ export default tseslint.config(
       "node_modules/**",
       "coverage/**",
       "e2e/**",
-      "vitest.e2e.config.ts",
+      "vitest.e2e.config.mts",
       "**/*.d.ts",
     ],
   },
