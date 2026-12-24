@@ -16,6 +16,7 @@
 import type { LogObject } from "consola/core";
 import type { Reporter } from "../core/reporter.js";
 import { globalSingleton } from "../core/global.js";
+import { isEdgeRuntime } from "../core/runtime.js";
 import { internalWarn } from "../core/internal.js";
 
 /** Batching options shared by the HTTP reporters. */
@@ -55,7 +56,9 @@ export interface BatchingConfig<TEntry> extends BatchingOptions {
 
 const live = globalSingleton("batching-reporters", () => {
   const set = new Set<FlushableReporter>();
-  if (typeof process !== "undefined" && typeof process.once === "function") {
+  // No `beforeExit` in the Edge Runtime (and touching `process.once` there
+  // throws at import time); edge code flushes with flushReporters().
+  if (!isEdgeRuntime() && typeof process !== "undefined" && typeof process.once === "function") {
     process.once("beforeExit", () => {
       void flushAll(set);
     });

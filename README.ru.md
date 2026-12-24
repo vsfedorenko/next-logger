@@ -100,6 +100,26 @@ withLogger({
 последним аргументом. `getLogger()` возвращает «голый» логгер бэкенда;
 для прямых вызовов оберните его в `withLogContext(getLogger())`.
 
+### Edge Runtime (middleware, `runtime = "edge"`)
+
+Основную точку входа можно импортировать в Edge-коде: middleware в Next.js 15,
+`middleware.ts` в 16 и роуты с `export const runtime = "edge"`. `init()` там
+не работает (нет instrumentation и потоков вывода), поэтому `getLogger()`
+возвращает логгер, который пишет через `console`, с тегом в виде префикса
+`tag:`. При `next start` Next.js передаёт эти вызовы в серверный процесс, где
+`init()` обрабатывает их как любой другой `console` (включая JSON); на Vercel
+они попадают в логи функций.
+
+```ts
+import { getLogger } from "@vsfedorenko/next-logger";
+
+getLogger().withTag("middleware").info("redirecting", request.nextUrl.pathname);
+```
+
+Next.js превращает каждый такой вызов в одну отформатированную строку,
+поэтому объекты из Edge-кода приходят внутри `msg`, а не `args`, а
+`console.warn` из Edge он помечает как ошибку.
+
 ### Бэкенды, которые пишут в `console`
 
 Когда патчинг консоли активен, бэкенд, который сам печатает через
@@ -793,26 +813,36 @@ sample(() => sendAnalytics("pageview"));
 
 ### `correlationMiddleware`
 
-Готовая middleware для Next.js: читает `X-Request-ID` (генерирует UUIDv4,
-если нет) и устанавливает активный контекст логирования для обработчиков
-дальше по цепочке.
+Обёртка для обработчиков роутов: читает `X-Request-ID` (генерирует UUIDv4,
+если заголовка нет или он небезопасен) и выполняет обработчик внутри
+лог-контекста с этим ID.
 
 ```ts
-// middleware.ts
-import { correlationMiddleware } from "@vsfedorenko/next-logger";
+// app/api/orders/route.ts
+import { correlationMiddleware, getCorrelationId } from "@vsfedorenko/next-logger";
 
-export const middleware = correlationMiddleware();
-export const config = { matcher: ["/((?!_next).*)"] };
+const withCorrelation = correlationMiddleware();
+
+export function GET(request: Request) {
+  return withCorrelation(request, () => {
+    console.info("listing orders"); // → несёт { requestId }
+    return Response.json({ ok: true, correlationId: getCorrelationId() });
+  });
+}
 ```
 
-Обработчики роутов читают ID напрямую:
+Middleware выполняется отдельным вызовом и не делит этот контекст с роутом.
+Поставьте запросу ID там через `withCorrelationHeader`, и обёртка в роуте
+подхватит тот же ID:
 
 ```ts
-import { getCorrelationId } from "@vsfedorenko/next-logger";
+// middleware.ts (или proxy.ts в Next.js 16)
+import { NextResponse, type NextRequest } from "next/server";
+import { withCorrelationHeader } from "@vsfedorenko/next-logger";
 
-export function GET() {
-  const id = getCorrelationId(); // "3f2504e0-..."
-  return Response.json({ ok: true, correlationId: id });
+export function middleware(request: NextRequest) {
+  const headers = withCorrelationHeader(request);
+  return NextResponse.next({ request: { headers } });
 }
 ```
 

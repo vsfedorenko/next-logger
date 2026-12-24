@@ -156,7 +156,7 @@ function hook(stream: NodeJS.WriteStream, name: StreamName, logger: Logger): () 
       }
     }
     const callback = rest.find((arg): arg is WriteCallback => typeof arg === "function");
-    if (callback) process.nextTick(callback);
+    if (callback) queueMicrotask(callback);
     return true;
   } as Write;
 

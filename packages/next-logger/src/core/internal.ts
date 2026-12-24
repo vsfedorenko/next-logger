@@ -7,6 +7,7 @@
 
 import { runInPipeline } from "./guard.js";
 import { globalSingleton } from "./global.js";
+import { nodeStream } from "./runtime.js";
 
 const PREFIX = "@vsfedorenko/next-logger";
 const REPEAT_MS = 60_000;
@@ -21,8 +22,9 @@ export function internalWarn(message: string): void {
   lastPrinted.set(message, now);
   const line = `${PREFIX}: ${message}\n`;
   runInPipeline(() => {
-    if (typeof process !== "undefined" && process.stderr?.write) {
-      process.stderr.write(line);
+    const stderr = nodeStream("stderr");
+    if (stderr?.write) {
+      stderr.write(line);
     } else {
       console.warn(line.trimEnd());
     }

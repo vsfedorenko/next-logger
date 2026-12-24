@@ -236,3 +236,21 @@ describe("correlation — untrusted header values", () => {
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
   });
 });
+
+describe("withCorrelationHeader", () => {
+  it("keeps a valid incoming ID", async () => {
+    const { withCorrelationHeader } = await import("./correlation.js");
+    const headers = withCorrelationHeader(new Request("http://x", { headers: { "X-Request-ID": "abc-1", accept: "json" } }));
+    expect(headers.get("x-request-id")).toBe("abc-1");
+    expect(headers.get("accept")).toBe("json");
+  });
+
+  it("replaces a missing or unsafe ID with a UUID, without touching the request", async () => {
+    const { withCorrelationHeader } = await import("./correlation.js");
+    const request = new Request("http://x", { headers: { "X-Request-ID": "bad id\n" } });
+    const headers = withCorrelationHeader(request);
+    expect(headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(request.headers.get("x-request-id")).toBe("bad id");
+    expect(withCorrelationHeader(new Request("http://x")).get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});

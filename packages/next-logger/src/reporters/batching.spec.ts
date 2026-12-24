@@ -78,3 +78,25 @@ describe("reporters/batching", () => {
     stderr.mockRestore();
   });
 });
+
+describe("reporters/batching in the Edge Runtime", () => {
+  it("doesn't touch process.once at import time", async () => {
+    const key = Symbol.for("@vsfedorenko/next-logger/batching-reporters");
+    const g = globalThis as Record<symbol, unknown> & { EdgeRuntime?: unknown };
+    const saved = g[key];
+    delete g[key];
+    g.EdgeRuntime = "edge-runtime";
+    const once = vi.spyOn(process, "once");
+    try {
+      vi.resetModules();
+      const mod = await import("./batching.js");
+      await mod.flushReporters();
+      expect(once).not.toHaveBeenCalled();
+    } finally {
+      once.mockRestore();
+      delete g.EdgeRuntime;
+      g[key] = saved;
+      vi.resetModules();
+    }
+  });
+});

@@ -195,3 +195,24 @@ describe("reporters/json — 1.0 message rules", () => {
     err.mockRestore();
   });
 });
+
+describe("reporters/json in the Edge Runtime", () => {
+  it("writes through console when there are no output streams", () => {
+    const g = globalThis as { EdgeRuntime?: unknown };
+    g.EdgeRuntime = "edge-runtime";
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const consola = consolaBase.create({ level: 5 });
+      consola.setReporters([createJsonReporter()]);
+      consola.info("hi");
+      consola.error("bad");
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({ level: "info", msg: "hi" });
+      expect(JSON.parse(String(error.mock.calls[0]?.[0]))).toMatchObject({ level: "error", msg: "bad" });
+    } finally {
+      delete g.EdgeRuntime;
+      log.mockRestore();
+      error.mockRestore();
+    }
+  });
+});

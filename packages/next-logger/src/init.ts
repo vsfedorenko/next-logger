@@ -4,7 +4,9 @@
 
 import { buildLogger } from "./config/logger.js";
 import { globalSingleton } from "./core/global.js";
+import { createConsoleLogger } from "./core/console-logger.js";
 import { mapLogger, type Logger } from "./core/logger.js";
+import { isEdgeRuntime } from "./core/runtime.js";
 import { attachFields, resolveMetadataFromEnv } from "./features/metadata.js";
 import { getCurrentLogContext } from "./features/request-scoped.js";
 import { captureStreams, releaseStreams } from "./patches/capture.js";
@@ -33,6 +35,8 @@ export interface InitOptions {
 
 interface RuntimeState {
   logger?: Logger;
+  /** The console logger handed out in the Edge Runtime. */
+  edge?: Logger;
 }
 
 const runtime = globalSingleton<RuntimeState>("runtime", () => ({}));
@@ -59,6 +63,9 @@ const runtime = globalSingleton<RuntimeState>("runtime", () => ({}));
  */
 export function init(options: InitOptions = {}): Logger {
   if (runtime.logger) return runtime.logger;
+  // No instrumentation hook, streams or console patch in the Edge Runtime:
+  // log through its console, which Next.js forwards to the server.
+  if (isEdgeRuntime()) return edgeLogger();
 
   const logger = buildLogger();
   runtime.logger = logger;
@@ -73,10 +80,15 @@ export function init(options: InitOptions = {}): Logger {
  * The logger built by {@link init}. With the default consola backend it is a
  * `ConsolaInstance` (narrow with `as ConsolaInstance` to reach `addReporter`).
  *
- * @throws When {@link init} has not run.
+ * In the Edge Runtime (middleware on Next 15, `runtime = "edge"` routes),
+ * where `init()` can't run, it returns a logger that writes through
+ * `console`.
+ *
+ * @throws When {@link init} has not run (outside the Edge Runtime).
  */
 export function getLogger(): Logger {
   if (!runtime.logger) {
+    if (isEdgeRuntime()) return edgeLogger();
     throw new Error("@vsfedorenko/next-logger: call init() before getLogger().");
   }
   return runtime.logger;
@@ -92,6 +104,12 @@ export async function shutdown(): Promise<void> {
   releaseStreams();
   runtime.logger = undefined;
   await flushReporters();
+}
+
+/** The Edge Runtime's logger: one per isolate, through `console`. */
+function edgeLogger(): Logger {
+  runtime.edge ??= createConsoleLogger();
+  return runtime.edge;
 }
 
 /** Attaches the deployment metadata and the active request context to every entry. */

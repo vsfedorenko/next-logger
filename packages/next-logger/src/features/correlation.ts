@@ -77,6 +77,28 @@ export interface CorrelationRequest {
 }
 
 /**
+ * Returns a copy of `request`'s headers that carries a valid `X-Request-ID`:
+ * the incoming one when it passes {@link sanitiseCorrelationId}, a fresh
+ * UUID otherwise. For middleware, which can't share a log scope with the
+ * route it forwards to — pass the headers on and the route's
+ * {@link correlationMiddleware} picks up the same ID:
+ *
+ * ```ts
+ * // middleware.ts (or proxy.ts)
+ * export function middleware(request: NextRequest) {
+ *   const headers = withCorrelationHeader(request);
+ *   return NextResponse.next({ request: { headers } });
+ * }
+ * ```
+ */
+export function withCorrelationHeader(request: { headers: Headers }): Headers {
+  const headers = new Headers(request.headers);
+  const id = sanitiseCorrelationId(headers.get(CORRELATION_HEADER)) ?? crypto.randomUUID();
+  headers.set(CORRELATION_HEADER, id);
+  return headers;
+}
+
+/**
  * Returns a handler wrapper: it takes the ID from the request's
  * `X-Request-ID` header (when valid) or generates one, then runs `next`
  * inside a log scope that carries it (on top of any enclosing context).

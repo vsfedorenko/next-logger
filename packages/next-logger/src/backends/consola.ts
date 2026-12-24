@@ -6,6 +6,7 @@ import consola, { type ConsolaInstance, type ConsolaOptions } from "consola";
 import { defineBackend, hasBackend, type BackendAdapter, type Logger } from "../core/backend.js";
 import { resolveFormat } from "../core/env.js";
 import { guardedStream } from "../core/guard.js";
+import { nodeStream } from "../core/runtime.js";
 import { mergeConsolaOptions } from "../core/defaults.js";
 import { createJsonReporter } from "../reporters/json.js";
 
@@ -15,11 +16,13 @@ import { createJsonReporter } from "../reporters/json.js";
  * swapped for the JSON reporter.
  */
 export function createConsolaLogger(options: Partial<ConsolaOptions> = {}): ConsolaInstance {
+  const stdout = nodeStream("stdout");
+  const stderr = nodeStream("stderr");
   const instance = consola.create({
     // Consola can write after the log call returns (throttled repeats);
     // guarded streams keep that output out of the stream capture too.
-    stdout: guardedStream(process.stdout),
-    stderr: guardedStream(process.stderr),
+    ...(stdout && { stdout: guardedStream(stdout) }),
+    ...(stderr && { stderr: guardedStream(stderr) }),
     ...mergeConsolaOptions(options),
   });
   if (resolveFormat() === "json") instance.setReporters([createJsonReporter()]);

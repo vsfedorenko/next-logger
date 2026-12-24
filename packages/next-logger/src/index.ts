@@ -94,6 +94,7 @@ export {
   getOrCreateCorrelationId,
   setCorrelationId,
   sanitiseCorrelationId,
+  withCorrelationHeader,
   CORRELATION_HEADER,
   CORRELATION_CONTEXT_KEY,
 } from "./features/correlation.js";
