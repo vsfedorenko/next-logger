@@ -20,6 +20,13 @@ All notable changes to this project are generated automatically from
 
 
 - Update CHANGELOG.md ([`a186450`](https://github.com/vsfedorenko/next-logger/commit/a186450c8f6a053b036028a6c50476be7be3f249))
+
+- Update CHANGELOG.md ([`d84eb37`](https://github.com/vsfedorenko/next-logger/commit/d84eb37e5280aa48d338ab8ca3413c83b5df96a0))
+
+### Fixed
+
+
+- Make the main entry work in the Edge Runtime (#108) ([`0fd002d`](https://github.com/vsfedorenko/next-logger/commit/0fd002d3e54641844462846ac4360844114174bc))
 ## [1.0.0](https://github.com/vsfedorenko/next-logger/releases/tag/v1.0.0) — 2026-12-21
 
 ### Changed
