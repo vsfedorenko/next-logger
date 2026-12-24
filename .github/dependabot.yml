@@ -1,33 +1,45 @@
 version: 2
 
 updates:
-  # The published library package
-  - package-ecosystem: npm
-    directory: /packages/next-logger
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 5
-    commit-message:
-      prefix: chore
-    groups:
-      # vitest and its coverage provider must move together.
-      vitest:
-        patterns: ["vitest", "@vitest/*"]
-      lint:
-        patterns: ["eslint", "@eslint/*", "typescript-eslint", "globals"]
-
-  # Root + e2e fixtures (bun workspaces manifest)
-  - package-ecosystem: npm
+  # The whole bun workspace: the published package and the e2e fixtures share
+  # one bun.lock at the repository root. The npm_and_yarn ecosystem cannot
+  # update bun.lock, so it opened PRs that left the lockfile stale.
+  - package-ecosystem: bun
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
     commit-message:
       prefix: chore
+    ignore:
+      # typescript-eslint and typedoc support TypeScript up to 6.0. Lift this
+      # once both accept TypeScript 7.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
     groups:
+      # vitest and its coverage provider must move together.
+      vitest:
+        patterns: ["vitest", "@vitest/*"]
+      lint:
+        patterns: ["eslint", "@eslint/*", "typescript-eslint", "globals"]
       # The e2e apps pin the same Next.js / React versions; update them together.
       nextjs:
         patterns: ["next", "react", "react-dom", "@types/react", "@types/react-dom"]
+
+  # The standalone example app (npm, its own package-lock.json).
+  - package-ecosystem: npm
+    directory: /examples/basic
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: chore
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+    groups:
+      example:
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: /
