@@ -23,6 +23,8 @@ src/
   core/               — kernel: Logger contract, levels, env defaults,
                          argument → record normalisation, registries,
                          process-wide singletons, the reentrancy guard
+  cli/                — `next-logger pretty` formatter (JSON lines → text)
+  bin/                — the `next-logger` command
   reporters/          — json, redaction, batching engine, datadog, otlp,
                          pino bridge, sentry
   patches/            — console patch, stdout/stderr capture, Next.js
@@ -41,7 +43,8 @@ Layers, lowest first — a module imports only from its own layer and the
 layers below it (ESLint enforces this):
 
 1. `core`
-2. `reporters`, `patches`, `features`, `viewer`
+2. `reporters`, `patches`, `features`, `viewer`, `cli` (the `cli` layer and
+   `bin/` may use `core` only)
 3. `backends`
 4. `config`
 5. entries (`index`, `init`, `browser`, `log-viewer`)

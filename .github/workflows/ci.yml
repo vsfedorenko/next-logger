@@ -66,7 +66,7 @@ jobs:
           npm pack --dry-run --json > pack.json
           node -e "
             const files = require('./pack.json')[0].files.map((f) => f.path);
-            const need = ['README.md', 'LICENSE', 'dist/index.js', 'dist/index.d.ts'];
+            const need = ['README.md', 'LICENSE', 'dist/index.js', 'dist/index.d.ts', 'dist/bin/next-logger.js', 'dist/cli/pretty.js'];
             const missing = need.filter((f) => !files.includes(f));
             const leaked = files.filter((f) => /\\.spec\\./.test(f));
             if (missing.length || leaked.length) {
@@ -76,6 +76,9 @@ jobs:
             console.log(files.length + ' files, README and LICENSE included');
           "
           rm pack.json
+          # The packaged CLI runs and formats a JSON line.
+          out=$(echo '{"level":"warn","tag":"t","msg":"ok"}' | node dist/bin/next-logger.js pretty --no-time)
+          test "$out" = "WARN  [t] ok" || { echo "unexpected CLI output: $out"; exit 1; }
       - name: Upload coverage report
         if: matrix.node-version == 24
         uses: actions/upload-artifact@v7

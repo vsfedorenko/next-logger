@@ -32,6 +32,9 @@
     "observability"
   ],
   "main": "dist/index.js",
+  "bin": {
+    "next-logger": "dist/bin/next-logger.js"
+  },
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
@@ -76,6 +79,10 @@
       "types": "./dist/log-viewer.d.ts",
       "import": "./dist/log-viewer.js",
       "require": "./dist/log-viewer.js"
+    },
+    "./pretty": {
+      "types": "./dist/cli/pretty.d.ts",
+      "default": "./dist/cli/pretty.js"
     }
   },
   "files": [

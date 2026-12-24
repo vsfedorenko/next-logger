@@ -246,6 +246,31 @@ Errors are serialised as `{ name, message, stack, cause, …own fields }` (so a
 `code` or `status` survives). Circular references become `[Circular]`;
 BigInts, `Map`, `Set`, dates and typed arrays get readable JSON forms.
 
+### Reading JSON logs: `next-logger pretty`
+
+The package ships a small command that turns JSON lines back into readable
+ones, so you can keep `LOG_FORMAT=json` in production and still read the logs
+on your machine or over SSH:
+
+```bash
+LOG_FORMAT=json next start | npx next-logger pretty
+kubectl logs deploy/web | npx next-logger pretty --level warn
+```
+
+```text
+10:00:00.000 READY [next.js] Ready in 1.2s
+10:00:01.000 ERROR [console] payment failed requestId=r-1
+    Error: card declined
+        at charge (app/api/pay/route.ts:12:11)
+```
+
+It reads next-logger, pino and winston JSON lines; any other line (Next.js
+banners, plain text) passes through unchanged. Options: `--level <level>`
+(that level and more severe), `--tag <tag>`, `--no-time`, `--color` /
+`--no-color` (colours are on for a terminal, and `NO_COLOR` turns them off).
+The same formatter is available from code as
+`import { prettyLine } from "@vsfedorenko/next-logger/pretty"`.
+
 ## Redaction
 
 The **redaction reporter** is a middleware that strips sensitive data from log
