@@ -23,6 +23,8 @@ All notable changes to this project are generated automatically from
 
 - Update CHANGELOG.md ([`d84eb37`](https://github.com/vsfedorenko/next-logger/commit/d84eb37e5280aa48d338ab8ca3413c83b5df96a0))
 
+- Update CHANGELOG.md ([`8aad617`](https://github.com/vsfedorenko/next-logger/commit/8aad61747187a4bbfa8dcabd7c61a1b93594d60f))
+
 ### Fixed
 
 
