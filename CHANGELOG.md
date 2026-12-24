@@ -6,10 +6,20 @@ All notable changes to this project are generated automatically from
 
 ## [unreleased]
 
+### Added
+
+
+- Add the next-logger pretty command for reading JSON logs (#107) ([`fd19cda`](https://github.com/vsfedorenko/next-logger/commit/fd19cdac2d2685b792e0d293682417dc57ad71d6))
+
 ### CI
 
 
 - Let Dependabot update bun.lock (#106) ([`61bbb66`](https://github.com/vsfedorenko/next-logger/commit/61bbb66a654c71e28069aa860d913b8db4cfd26e))
+
+### Documentation
+
+
+- Update CHANGELOG.md ([`a186450`](https://github.com/vsfedorenko/next-logger/commit/a186450c8f6a053b036028a6c50476be7be3f249))
 ## [1.0.0](https://github.com/vsfedorenko/next-logger/releases/tag/v1.0.0) — 2026-12-21
 
 ### Changed
