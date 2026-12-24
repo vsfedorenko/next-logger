@@ -105,7 +105,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "vitest --config vitest.e2e.config.ts run",
+    "test:e2e": "vitest --config vitest.e2e.config.mts run",
     "prepack": "node -e \"for (const f of ['README.md', 'LICENSE']) require('node:fs').copyFileSync('../../' + f, f)\"",
     "postpack": "node -e \"for (const f of ['README.md', 'LICENSE']) require('node:fs').rmSync(f, { force: true })\"",
     "prepublishOnly": "bun run build && bun run test",
