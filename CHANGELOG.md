@@ -31,10 +31,14 @@ All notable changes to this project are generated automatically from
 
 - Update CHANGELOG.md ([`d26f66e`](https://github.com/vsfedorenko/next-logger/commit/d26f66e5edfca473b60f65090d6211e15c2e6968))
 
+- Update CHANGELOG.md ([`f9f32a6`](https://github.com/vsfedorenko/next-logger/commit/f9f32a67930d8e36ba020154ceaa9360d94e18d8))
+
 ### Fixed
 
 
 - Make the main entry work in the Edge Runtime (#108) ([`0fd002d`](https://github.com/vsfedorenko/next-logger/commit/0fd002d3e54641844462846ac4360844114174bc))
+
+- Stop tagging an app's own [prefix] logs as next.js (#112) ([`101bff0`](https://github.com/vsfedorenko/next-logger/commit/101bff0224319bbf62e36eefee373476ac441a82))
 ## [1.0.0](https://github.com/vsfedorenko/next-logger/releases/tag/v1.0.0) — 2026-12-21
 
 ### Changed
