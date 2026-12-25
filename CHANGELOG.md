@@ -37,6 +37,10 @@ All notable changes to this project are generated automatically from
 
 - Publish API docs for every entry point, README as the front page (#113) ([`fff9c74`](https://github.com/vsfedorenko/next-logger/commit/fff9c743fecf97bfa5358645ed55f5cf0a6d171c))
 
+- Update CHANGELOG.md ([`e602953`](https://github.com/vsfedorenko/next-logger/commit/e6029538fb8d88900ba09c3c4999db87f3d437af))
+
+- Note the bracket-prefix tagging change in the migration guide (#114) ([`5aee040`](https://github.com/vsfedorenko/next-logger/commit/5aee040dc5cbdbbaaa2790ab9a95fade4b8afb30))
+
 ### Fixed
 
 
