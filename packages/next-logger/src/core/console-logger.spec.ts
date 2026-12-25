@@ -54,7 +54,7 @@ describe("createConsoleLogger", () => {
     logger.info("a");
     logger.withTag("auth").warn("b");
     createConsoleLogger({ level: 3 }).withTag("solo").info("c");
-    expect(spies.info.mock.calls).toEqual([["edge:", "a"], ["solo:", "c"]]);
-    expect(spies.warn.mock.calls).toEqual([["edge:auth:", "b"]]);
+    expect(spies.info.mock.calls).toEqual([["[edge]", "a"], ["[solo]", "c"]]);
+    expect(spies.warn.mock.calls).toEqual([["[edge:auth]", "b"]]);
   });
 });

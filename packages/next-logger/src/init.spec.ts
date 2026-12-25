@@ -170,7 +170,7 @@ describe("init / getLogger in the Edge Runtime", () => {
     const logger = getLogger();
     expect(getLogger()).toBe(logger);
     logger.withTag("mw").warn("careful");
-    expect(warn).toHaveBeenCalledWith("mw:", "careful");
+    expect(warn).toHaveBeenCalledWith("[mw]", "careful");
   });
 
   it("init() patches nothing and returns the same console logger", async () => {

@@ -31,7 +31,13 @@ const VERBS = "GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS";
 
 /** The dev-server request log, `GET /path 200 in 12ms`; groups: verb, path, status. */
 export const HTTP_REQUEST_LOG_CAPTURE = new RegExp(`^(${VERBS})\\s+(\\S+)\\s+(\\d{3})\\s+in\\s+`);
-const BRACKETED_PREFIX = /^\[[^\]]+\]/;
+/**
+ * Bracketed prefixes that Next.js and its common plugins print: `[browser]`,
+ * `[Fast Refresh]`, `[HMR]`, `[MDX]`, the browser-console bridge
+ * `[console 6:12 PM]`, … Only these count: a bracket alone is not enough,
+ * because apps prefix their own logs the same way (`[auth] signed in`).
+ */
+const NEXT_BRACKETS = /^\[(?:browser|Fast Refresh|(?:Server )?HMR|next|MDX|Test Mode|console [^\]]*)\]/;
 
 /** Removes a leading `ℹ` (consola's info glyph) that some Next.js versions add. */
 export function stripInfoPrefix(line: string): string {
@@ -49,8 +55,8 @@ export interface NextLineInfo {
 /**
  * Classifies one line of output (ANSI allowed). A line is Next.js output when
  * it starts with a Next.js marker (optionally behind `ℹ`), is a request log
- * line (level from the HTTP status), or opens with a bracketed component
- * prefix (`[MDX] …`, `[browser] …`).
+ * line (level from the HTTP status), or opens with a known bracketed component
+ * prefix (`[MDX] …`, `[browser] …`, `[Fast Refresh] …`).
  */
 export function classifyNextLine(line: string): NextLineInfo {
   const head = stripInfoPrefix(stripAnsi(line).trimStart());
@@ -62,7 +68,7 @@ export function classifyNextLine(line: string): NextLineInfo {
     const status = Number(request[3]);
     return { next: true, level: status >= 500 ? "error" : status >= 400 ? "warn" : "info" };
   }
-  return { next: BRACKETED_PREFIX.test(head) };
+  return { next: NEXT_BRACKETS.test(head) };
 }
 
 /**

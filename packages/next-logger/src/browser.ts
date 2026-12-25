@@ -5,7 +5,7 @@
  * server-only module is imported. The level comes from
  * `NEXT_PUBLIC_LOG_LEVEL` (inlined by Next.js at build time).
  *
- * In the Edge Runtime the logger writes plain `console` calls (`tag:`
+ * In the Edge Runtime the logger writes plain `console` calls (`[tag]`
  * first) instead of the browser's CSS-styled ones.
  *
  * ```tsx
@@ -23,7 +23,7 @@ import { isEdgeRuntime } from "./core/runtime.js";
 export const plainConsoleReporter: ConsolaReporter = {
   log(logObj) {
     const args = logObj.message === undefined ? [...logObj.args] : [logObj.message, ...logObj.args];
-    if (logObj.tag) args.unshift(`${logObj.tag}:`);
+    if (logObj.tag) args.unshift(`[${logObj.tag}]`);
     const level = logObj.level;
     const write = level <= 0 ? console.error : level === 1 ? console.warn : level === 2 ? console.log : level === 3 ? console.info : console.debug;
     write(...args);

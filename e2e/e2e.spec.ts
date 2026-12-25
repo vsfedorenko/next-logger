@@ -94,11 +94,11 @@ describe("real Next.js app", () => {
     // string, so objects arrive inside `msg`.
     const middleware = logs.find((e) => e.msg?.includes("E2E_MIDDLEWARE"));
     expect(middleware?.tag).toBe("console");
-    expect(middleware?.msg).toContain("middleware: E2E_MIDDLEWARE");
+    expect(middleware?.msg).toContain("[middleware] E2E_MIDDLEWARE");
     expect(middleware?.msg).toContain(correlationId);
     const fromConsole = logs.find((e) => e.msg?.includes("E2E_EDGE_CONSOLE"));
     expect(fromConsole?.msg).toContain(correlationId);
-    expect(logs.find((e) => e.msg === "edge: E2E_EDGE_LOGGER")?.tag).toBe("console");
+    expect(logs.find((e) => e.msg === "[edge] E2E_EDGE_LOGGER")?.tag).toBe("console");
   }, 30_000);
 
   it("emits every console call exactly once (no re-capture of its own output)", async () => {
