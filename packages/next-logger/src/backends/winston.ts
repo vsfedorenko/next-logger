@@ -32,7 +32,7 @@ import { requirePeerSync } from "./peer-require.js";
 type WinstonLevel = "error" | "warn" | "info" | "debug" | "verbose";
 
 /** The subset of a winston logger this adapter uses. */
-interface WinstonLogger {
+export interface WinstonLogger {
   level: string;
   error(...args: unknown[]): void;
   warn(...args: unknown[]): void;

@@ -66,7 +66,7 @@ Done. Every `console.*` call on the server now flows through consola. Next.js'
 own logs (build output, route compilation, etc.) are captured too — they share
 the same `console.*` sink.
 
-> A runnable example app lives in [`examples/basic/`](examples/basic/).
+> A runnable example app lives in [`examples/basic/`](https://github.com/vsfedorenko/next-logger/tree/main/examples/basic).
 
 ## Configuration
 

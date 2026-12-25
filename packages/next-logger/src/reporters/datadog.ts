@@ -21,7 +21,8 @@ import { splitLogArgs } from "../core/record.js";
 import { toJsonSafe } from "../core/record.js";
 import { createBatchingReporter, type BatchingOptions, type FlushableReporter } from "./batching.js";
 
-type DatadogStatus = "error" | "warning" | "info" | "debug";
+/** Datadog log status. */
+export type DatadogStatus = "error" | "warning" | "info" | "debug";
 
 /** Consola level (index) → Datadog status. */
 const STATUS: readonly DatadogStatus[] = ["error", "warning", "info", "info", "debug", "debug"];

@@ -31,6 +31,10 @@ jobs:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
+      # The docs site builds from the same sources; catch a broken build here
+      # rather than on the next deploy from main.
+      - name: Docs build
+        run: bun run --filter '@vsfedorenko/next-logger' docs
 
   bun-runtime:
     name: Runtime (Bun)

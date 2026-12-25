@@ -17,7 +17,8 @@ import { clampLevel } from "../core/levels.js";
 import { lazyOptional } from "../core/optional.js";
 import { splitLogArgs } from "../core/record.js";
 
-type SeverityLevel = "fatal" | "error" | "warning" | "log" | "info" | "debug";
+/** Sentry breadcrumb level. */
+export type SeverityLevel = "fatal" | "error" | "warning" | "log" | "info" | "debug";
 
 /** Consola level (index) → Sentry severity. */
 const SEVERITY: readonly SeverityLevel[] = ["error", "warning", "log", "info", "debug", "debug"];

@@ -110,7 +110,8 @@
     "postpack": "node -e \"for (const f of ['README.md', 'LICENSE']) require('node:fs').rmSync(f, { force: true })\"",
     "prepublishOnly": "bun run build && bun run test",
     "test:coverage": "vitest run --coverage",
-    "test:runtime": "node test/runtime-smoke.cjs"
+    "test:runtime": "node test/runtime-smoke.cjs",
+    "docs": "typedoc"
   },
   "peerDependencies": {
     "@sentry/nextjs": ">=9.0.0",

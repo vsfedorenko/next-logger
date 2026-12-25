@@ -61,7 +61,7 @@ export async function register() {
 完成。服务端的每一个 `console.*` 调用现在都会经过 consola。Next.js 自身的
 日志（构建输出、路由编译等）也会被捕获——它们共用同一个 `console.*` 接收端。
 
-> 可运行的示例应用见 [`examples/basic/`](examples/basic/)。
+> 可运行的示例应用见 [`examples/basic/`](https://github.com/vsfedorenko/next-logger/tree/main/examples/basic)。
 
 ## 配置
 
