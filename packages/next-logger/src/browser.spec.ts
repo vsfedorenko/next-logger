@@ -118,7 +118,7 @@ describe("browser entry in the Edge Runtime", () => {
     const { logger } = await loadBrowser();
     logger.withTag("edge").info("hit", { a: 1 });
     logger.error("bad");
-    expect(info).toHaveBeenCalledWith("edge:", "hit", { a: 1 });
+    expect(info).toHaveBeenCalledWith("[edge]", "hit", { a: 1 });
     expect(error).toHaveBeenCalledWith("bad");
   });
 

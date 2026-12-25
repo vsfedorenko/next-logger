@@ -193,8 +193,9 @@ export function MyComponent() {
    调用：如果第一个参数看起来像 Next.js 的输出，该行标记为 `next.js`；
    否则标记为 `console`。去掉 ANSI 码之后，以下形状视为 Next.js 输出：
    携带标记符号（`▲`、`✓`、`⚠`、`●`、`✗`、…，前面可能有 `ℹ` 信息前缀）、
-   符合开发服务器请求日志形状（`GET /path 200 in 716ms …`）、或以方括号
-   组件前缀开头（`[MDX] …`、`[console 6:12 PM] …`）。
+   符合开发服务器请求日志形状（`GET /path 200 in 716ms …`）、或以已知的方括号
+   组件前缀开头（`[browser]`、`[Fast Refresh]`、`[HMR]`、`[MDX]`、`[console 6:12 PM]` …；
+   应用自己的 `[auth] …` 仍归为 `console`）。
    这在 Turbopack 下有效，因为旧的基于 `require.cache` 的 monkey-patch
    已经失效（Next 的日志器存在于单独的 bundle 实例中）。
 

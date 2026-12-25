@@ -134,7 +134,7 @@ The main entry can be imported in Edge code — middleware on Next.js 15,
 `middleware.ts` on 16, and routes with `export const runtime = "edge"`.
 `init()` can't run there (there is no instrumentation hook or output stream),
 so `getLogger()` returns a logger that writes through `console`, with the tag
-as a `tag:` prefix. On `next start` Next.js forwards those calls to the
+as a `[tag]` prefix. On `next start` Next.js forwards those calls to the
 server process, where `init()` routes them like any other `console` call
 (JSON included); on Vercel they land in the function logs.
 
@@ -778,7 +778,8 @@ bundle, use `NEXT_PUBLIC_LOG_LEVEL`.
 4. **Next.js classifier** (`patches/next.ts`) — tags a line `next.js` when it
    starts with a Next.js marker (`▲ ✓ ● ○ ⚠ ⨯ ✗`, optionally behind `ℹ`), is a
    request log (`GET /path 200 in 716ms`, level from the status) or opens with
-   a bracketed component prefix (`[MDX] …`). Everything else is tagged
+   a known bracketed component prefix (`[browser]`, `[Fast Refresh]`, `[HMR]`,
+   `[MDX]` …; an app's own `[auth] …` stays `console`). Everything else is tagged
    `console`, `stdout` or `stderr` — never dropped.
 
 5. **Reentrancy guard** (`core/guard.ts`) — while the logger runs, the

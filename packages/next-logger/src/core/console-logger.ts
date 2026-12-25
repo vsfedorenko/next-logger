@@ -35,16 +35,13 @@ const CONSOLE_METHOD: Record<LogMethodName, "error" | "warn" | "log" | "info" | 
 
 /** Options for {@link createConsoleLogger}. */
 export interface ConsoleLoggerOptions {
-  /**
-   * Tag printed as `tag:` before each message (not `[tag]`, which the
-   * Next.js output classifier would take for a Next.js line).
-   */
+  /** Tag printed as `[tag]` before each message. */
   tag?: string;
   /** consola numeric level. Default: `LOG_LEVEL`, else `3` (info). */
   level?: number;
 }
 
-/** Creates a console-backed {@link Logger}; `withTag` children nest as `a:b`. */
+/** Creates a console-backed {@link Logger}; `withTag` children nest as `[a:b]`. */
 export function createConsoleLogger(options: ConsoleLoggerOptions = {}): Logger {
   const level = options.level ?? resolveLevel();
   const tag = options.tag;
@@ -58,7 +55,7 @@ export function createConsoleLogger(options: ConsoleLoggerOptions = {}): Logger 
     (logger as unknown as Record<LogMethodName, (...args: unknown[]) => void>)[method] = (...args: unknown[]): void => {
       if (METHOD_LEVEL[method] > level) return;
       const write = console[CONSOLE_METHOD[method]];
-      if (tag) write(`${tag}:`, ...args);
+      if (tag) write(`[${tag}]`, ...args);
       else write(...args);
     };
   }

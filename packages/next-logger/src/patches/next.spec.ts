@@ -39,8 +39,20 @@ describe("patches/next — isNextLog", () => {
     "[MDX] generated files in 10.07ms",
     "[MDX] started dev server",
     "[console 6:12:32 PM]  ERROR  [browser] useEffect changed size between renders",
+    "[browser] Uncaught Error: boom",
+    "[Fast Refresh] rebuilding",
+    "[HMR] connected",
+    "[Server HMR] Disconnected",
   ])("detects markerless dev-server shapes (%s)", (msg) => {
     expect(isNextLog([msg])).toBe(true);
+  });
+
+  it("leaves an app's own bracketed prefixes alone", () => {
+    expect(isNextLog(["[auth] user signed in"])).toBe(false);
+    expect(isNextLog(["[2026-12-25] nightly job done"])).toBe(false);
+    expect(isNextLog(["[payments] charge failed", { id: 1 }])).toBe(false);
+    expect(isNextLog(["[middleware] redirect"])).toBe(false);
+    expect(isNextLog(["[Browser] case matters"])).toBe(false);
   });
 
   it("returns false for plain application logs", () => {
