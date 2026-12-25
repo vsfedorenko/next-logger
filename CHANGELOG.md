@@ -33,6 +33,10 @@ All notable changes to this project are generated automatically from
 
 - Update CHANGELOG.md ([`f9f32a6`](https://github.com/vsfedorenko/next-logger/commit/f9f32a67930d8e36ba020154ceaa9360d94e18d8))
 
+- Update CHANGELOG.md ([`75460d5`](https://github.com/vsfedorenko/next-logger/commit/75460d509eb24eb384ace88957bac4fe5ee27ece))
+
+- Publish API docs for every entry point, README as the front page (#113) ([`fff9c74`](https://github.com/vsfedorenko/next-logger/commit/fff9c743fecf97bfa5358645ed55f5cf0a6d171c))
+
 ### Fixed
 
 
