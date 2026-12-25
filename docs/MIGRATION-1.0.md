@@ -1,4 +1,4 @@
-# Upgrading from 0.9 to 1.0
+# Upgrading from 0.9 to 1.x
 
 1.0 is a rewrite of the internals. The public API — every export and every
 subpath in the `exports` map — is unchanged, so most apps upgrade without
@@ -15,6 +15,12 @@ and fixing them changes what lands in your logs. Check the items marked
   unless you had filtered the duplicates out downstream.
 - **Raw multi-line writes stay together (output).** A stack trace written
   straight to stderr is now one entry instead of one entry per line.
+- **App lines that start with a bracket stay `console` (output).** 0.9
+  tagged any line opening with `[…]` as `next.js`, so `[auth] signed in`
+  from your own code looked like framework output. Since 1.1 only the
+  prefixes Next.js and common plugins print count (`[browser]`,
+  `[Fast Refresh]`, `[HMR]`, `[MDX]`, `[console 6:12 PM]` …). If you hide
+  `tag=next.js` downstream, your own bracketed logs now show up.
 - **JSON `msg` keeps every primitive (output).** 0.9 stopped at the first
   object argument and dropped strings after it (`console.error("a", err, "b")`
   lost `"b"`) and moved numbers into `args`. 1.0 joins every string, number,
