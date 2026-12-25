@@ -16,6 +16,8 @@ All notable changes to this project are generated automatically from
 
 - Let Dependabot update bun.lock (#106) ([`61bbb66`](https://github.com/vsfedorenko/next-logger/commit/61bbb66a654c71e28069aa860d913b8db4cfd26e))
 
+- Check the built package on Bun (#111) ([`6ce4972`](https://github.com/vsfedorenko/next-logger/commit/6ce4972dfaa6c2134d79c5e3962bb6fc70ff9f66))
+
 ### Documentation
 
 
@@ -26,6 +28,8 @@ All notable changes to this project are generated automatically from
 - Update CHANGELOG.md ([`8aad617`](https://github.com/vsfedorenko/next-logger/commit/8aad61747187a4bbfa8dcabd7c61a1b93594d60f))
 
 - Update CHANGELOG.md ([`11c93fd`](https://github.com/vsfedorenko/next-logger/commit/11c93fdba8403666cd3279e62bef0ed1a3bca903))
+
+- Update CHANGELOG.md ([`d26f66e`](https://github.com/vsfedorenko/next-logger/commit/d26f66e5edfca473b60f65090d6211e15c2e6968))
 
 ### Fixed
 
