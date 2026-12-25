@@ -34,6 +34,9 @@ bun add @vsfedorenko/next-logger consola
 
 `consola` is a peer dependency — install it alongside this package.
 
+Requires Node.js 22 or newer (tested on 22, 24 and 26). It also runs under
+Bun, including `bun --bun next start`; CI runs the built package on Bun 1.3.
+
 ## Quick start
 
 Two steps.
