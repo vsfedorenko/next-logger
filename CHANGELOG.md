@@ -4,7 +4,7 @@ All notable changes to this project are generated automatically from
 [conventional commits](https://www.conventionalcommits.org/) via
 [git-cliff](https://git-cliff.org).
 
-## [unreleased]
+## [1.1.0](https://github.com/vsfedorenko/next-logger/releases/tag/v1.1.0) — 2026-12-25
 
 ### Added
 
@@ -40,6 +40,8 @@ All notable changes to this project are generated automatically from
 - Update CHANGELOG.md ([`e602953`](https://github.com/vsfedorenko/next-logger/commit/e6029538fb8d88900ba09c3c4999db87f3d437af))
 
 - Note the bracket-prefix tagging change in the migration guide (#114) ([`5aee040`](https://github.com/vsfedorenko/next-logger/commit/5aee040dc5cbdbbaaa2790ab9a95fade4b8afb30))
+
+- Update CHANGELOG.md ([`1aaa2af`](https://github.com/vsfedorenko/next-logger/commit/1aaa2afd30f75fe58f29c3f1849ec12f9f364e63))
 
 ### Fixed
 
