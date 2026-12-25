@@ -30,27 +30,10 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run build
 
-      - name: Generate TypeDoc API reference
-        run: bunx typedoc --out docs/api packages/next-logger/src/index.ts --tsconfig packages/next-logger/tsconfig.json --readme none --exclude "**/*.spec.ts" --exclude "**/*.d.ts" || true
-
-      - name: Create docs index page
-        run: |
-          mkdir -p docs
-          cat > docs/index.md << 'HEREDOC'
-          # @vsfedorenko/next-logger
-
-          **Turbopack-safe logging kit for Next.js**
-
-          Wraps the global `console.*` (which Next.js' own internal logger also
-          funnels through) so all diagnostic output flows through a single
-          level-controllable [consola](https://github.com/unjs/consola) instance.
-
-          ## Links
-
-          - [GitHub Repository](https://github.com/vsfedorenko/next-logger)
-          - [npm](https://www.npmjs.com/package/@vsfedorenko/next-logger)
-          - [API Reference](./api/index.html)
-          HEREDOC
+      # API reference for every public entry point, with the README as the
+      # front page (packages/next-logger/typedoc.json). A failure fails the job.
+      - name: Generate the docs site
+        run: bun run --filter '@vsfedorenko/next-logger' docs
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
@@ -58,7 +41,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: ./docs
+          path: ./site
 
   deploy:
     name: Deploy to GitHub Pages

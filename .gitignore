@@ -41,3 +41,6 @@ bun-debug.log*
 # Copied into the package by its prepack script (the sources live at the repo root).
 packages/next-logger/README.md
 packages/next-logger/LICENSE
+
+# TypeDoc output (bun run docs)
+site/

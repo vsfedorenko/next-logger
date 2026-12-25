@@ -23,10 +23,11 @@ import { LOG_METHODS, type LogMethodName } from "../core/logger.js";
 import { isPlainObject, toRecord } from "../core/record.js";
 import { requirePeerSync } from "./peer-require.js";
 
-type PinoLevel = "fatal" | "error" | "warn" | "info" | "debug" | "trace";
+/** pino level names. */
+export type PinoLevel = "fatal" | "error" | "warn" | "info" | "debug" | "trace";
 
 /** The subset of a pino logger this adapter uses. */
-interface PinoLogger {
+export interface PinoLogger {
   level: string;
   fatal(obj: Record<string, unknown>, msg?: string): void;
   error(obj: Record<string, unknown>, msg?: string): void;

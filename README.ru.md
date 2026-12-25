@@ -62,7 +62,7 @@ export async function register() {
 Собственные логи Next.js (вывод сборки, компиляция роутов и т. д.) тоже
 перехватываются — они используют тот же приёмник `console.*`.
 
-> Рабочий пример приложения — в [`examples/basic/`](examples/basic/).
+> Рабочий пример приложения — в [`examples/basic/`](https://github.com/vsfedorenko/next-logger/tree/main/examples/basic).
 
 ## Конфигурация
 

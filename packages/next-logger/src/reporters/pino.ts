@@ -19,7 +19,8 @@ import { clampLevel } from "../core/levels.js";
 import { lazyOptional } from "../core/optional.js";
 import { splitLogArgs } from "../core/record.js";
 
-type PinoLevel = "fatal" | "error" | "warn" | "info" | "debug" | "trace";
+/** pino level names. */
+export type PinoLevel = "fatal" | "error" | "warn" | "info" | "debug" | "trace";
 
 /** Consola level (index) → pino method. */
 const LEVELS: readonly PinoLevel[] = ["error", "warn", "info", "info", "debug", "trace"];
